@@ -1,6 +1,7 @@
 # Файл src/dependencies.py
 import os
 from collections.abc import AsyncGenerator
+from sys import maxsize
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
@@ -29,7 +30,11 @@ ASYNC_DATABASE_URL = (
     f"{os.getenv('DB_HOST', 'localhost')}:{os.getenv('DB_PORT', '5432')}/{os.getenv('DB_NAME', 'sfmshop')}"
     )
 
-engine = create_async_engine(ASYNC_DATABASE_URL)
+engine = create_async_engine(
+    ASYNC_DATABASE_URL, 
+    pool_size=10, 
+    max_overflow=10,
+    pool_pre_ping=True)
 async_session = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -92,7 +97,7 @@ async def get_current_user(
         )
     user = await user_repo.get_by_id(user_id)
     if user is None:
-        raise HTTPException(status_code=401, detail="Пользователь не найден")
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
     return user
 
 async def get_llm_client():

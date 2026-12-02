@@ -1,6 +1,7 @@
 # Файл src/api/main.py
 from fastapi import FastAPI, HTTPException, Header, Response, status, Request, BackgroundTasks, Query
 from fastapi.responses import JSONResponse
+import uvicorn
 from src.core.config import settings
 from src.core.exceptions import ValidationEmailError
 from fastapi.testclient import TestClient
@@ -286,6 +287,7 @@ if __name__ == "__main__":
     for name, cls in ModelRegistryMeta._registry.items():
         print(f"  {name}: {cls}")
     print(ModelRegistryMeta._registry)
+    uvicorn.run("src.api.main:app", reload=True)
 
 """НИЖЕ ВСЕ УЧЕБНЫЕ ВСТАВКИ"""
 # # Версия 1

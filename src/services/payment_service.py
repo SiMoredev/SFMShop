@@ -1,4 +1,3 @@
-from decimal import Decimal
 from src.core.order_status import change_status
 from src.repositories.order_repository import OrderRepository
 from src.repositories.user_repository import UserRepository
