@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from redis.exceptions import RedisError
 import redis.asyncio as redis
 import logging
@@ -9,12 +10,12 @@ from redis.backoff import NoBackoff
 
 
 redis_client = redis.Redis(
-    host="localhost", 
-    port=6379, 
-    db=0, 
+    host=os.getenv("REDIS_HOST", "localhost"),
+    port=6379,
+    db=0,
     decode_responses=True,
     socket_connect_timeout=0.5,
-    socket_timeout=0.5, 
+    socket_timeout=0.5,
     retry=Retry(NoBackoff(), 0)
     )
 logger = logging.getLogger(__name__)
@@ -72,6 +73,17 @@ class CacheService:
     async def invalidate_products_cache(self) -> None:
         async for key in self.redis_client.scan_iter("products:page:*"):
             await self.redis_client.delete(key)
+
+    @staticmethod
+    def _blacklist_key(jti: str) -> str:
+        return f"blacklist:{jti}"
+
+    @safe_cache
+    async def add_to_blacklist(self, jti: str, ttl: int) -> None:
+        await self.redis_client.set(self._blacklist_key(jti), "1", ex=ttl)
+
+    async def is_blacklisted(self, jti: str) -> bool:
+        return await self.redis_client.exists(self._blacklist_key(jti)) == 1
 
 
 async def main():

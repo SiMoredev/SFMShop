@@ -1,9 +1,12 @@
 from decimal import ROUND_HALF_UP, Decimal
+
 from src.database.models import Order, OrderItems
 from src.repositories.order_repository import OrderRepository
+from src.repositories.outbox_repository import OutboxRepository
 from src.repositories.product_repository import ProductRepository
 from src.core.exceptions import InsufficientStockError, InvalidOrderError
 from src.core.order_status import change_status
+from src.schemas.outbox import OutboxCreate
 
 
 class OrderService:
@@ -17,9 +20,11 @@ class OrderService:
         self,
         order_repo: OrderRepository,
         product_repo: ProductRepository,
+        outbox_repo: OutboxRepository,
         ):
         self.order_repo = order_repo
         self.product_repo = product_repo
+        self.outbox_repo = outbox_repo
 
     async def create_order(
         self,
@@ -28,7 +33,7 @@ class OrderService:
         quantity: int,
         ) -> Order:
         """Создать заказ с проверкой остатков и расчётом скидки."""
-        product = await self.product_repo.get_by_id(product_id)
+        product = await self.product_repo.get_by_id(product_id, for_update=True)
         if product is None:
             raise ValueError(f"Товар {product_id} не найден")
 
@@ -45,11 +50,16 @@ class OrderService:
             order_items=[
                 OrderItems(product_id=product_id, quantity=quantity, price=product.price),
             ],
-            )
+        )
         order = await self.order_repo.create(order)
+        product.stock -= quantity
 
-        # Списываем остатки
-        await self.product_repo.update_stock(product_id, -quantity)
+        await self.outbox_repo.create(
+            OutboxCreate(
+                event_type="order.created",
+                payload={"order_id": order.id, "version": 1},
+            )
+        )
 
         return order
 
@@ -58,7 +68,7 @@ class OrderService:
         total = price * quantity
         if quantity >= self.BULK_DISCOUNT_THRESHOLD:
             total *= self.BULK_DISCOUNT_RATE
-        return total.quantize(Decimal("0,01"), rounding=ROUND_HALF_UP)
+        return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     async def process_order(self, order_id: int, user_id: int) -> Order:
         """Проверить заказ и переверсти panding -> processing"""
@@ -72,8 +82,8 @@ class OrderService:
 
     async def cancel_order(self, order_id: int, user_id: int) -> Order:
         """Отменить заказ и вернуть товар на склад."""
-        order = await self.order_repo.get_by_id(order_id)
-        if order is None:
+        order = await self.order_repo.get_by_id(order_id, for_update=True)
+        if order is None or order.user_id != user_id:
             raise ValueError(f"Заказ {order_id} не найден")
         if order.status == "cancelled":
             raise ValueError("Заказ уже отменён")

@@ -65,3 +65,4 @@ openai==3.57.0
 bcrypt==5.0.0
 passlib==1.9.5
 PyJWT==2.15.1
+pika==1.5.1

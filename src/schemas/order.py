@@ -1,10 +1,15 @@
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from decimal import Decimal
 
 
 class OrderCreate(BaseModel):
     product_id: int = Field(..., gt=0)
     quantity: int = Field(..., gt=0)
+
+
+class LegacyOrderCreate(OrderCreate):
+    user_id: int = Field(gt=0)
+    quantity: int = Field(gt=0, validation_alias=AliasChoices("quantity", "stock"))
 
 
 class OrderItemResponse(BaseModel):

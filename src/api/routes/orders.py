@@ -17,11 +17,13 @@ async def create_order(
     service: OrderService = Depends(get_order_service),
 ):
     try:
-        return await service.create_order(
+        order = await service.create_order(
             user_id=current_user.id,
             product_id=order_data.product_id,
             quantity=order_data.quantity,
         )
+
+        return order
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except InsufficientStockError as e:

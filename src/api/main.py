@@ -1,24 +1,25 @@
 # Файл src/api/main.py
-from fastapi import FastAPI, HTTPException, Header, Response, status, Request, BackgroundTasks, Query
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 import uvicorn
 from src.core.config import settings
-from src.core.exceptions import ValidationEmailError
 from fastapi.testclient import TestClient
 from src.database.queries_orm import (
-    get_products_page, get_product_by_id, 
+    get_product_by_id,
     update_product, add_product, delete_product,
-    get_user_by_id, get_users, create_user, create_order,
-    get_order
 )
+from src.schemas.order import LegacyOrderCreate
+from src.core.exceptions import InsufficientStockError
+from src.dependencies import engine, get_order_service, get_user_repository
+from src.repositories.user_repository import UserRepository
+from src.services.order_service import OrderService
 from src.schemas.product import ProductCreate, ProductUpdate
-from src.schemas.user import UserCreate
 from src.api.models.metaclasses import ModelRegistryMeta
 from src.services.cache_service import CacheService
 from src.services.log_service import save_log, init_logs_indexes
 import traceback
 import logging
-from starlette.concurrency import run_in_threadpool
+from fastapi.concurrency import run_in_threadpool
 from contextlib import asynccontextmanager
 import asyncpg
 import httpx
@@ -28,11 +29,10 @@ from fastapi.middleware.cors import CORSMiddleware
 import time
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from src.api.routes import orders, products, users, auth, support
+from src.api.routes import orders, products, users, auth, support, background
 from src.api.limiter import limiter
 
 load_dotenv()
-
 
 db_pool: asyncpg.Pool | None = None
 http_client: httpx.AsyncClient | None = None
@@ -53,11 +53,13 @@ async def lifespan(app: FastAPI):
         command_timeout=10
         )
     http_client = httpx.AsyncClient(timeout=5.0)
+    try:
+        yield
+    finally:
+        await http_client.aclose()
+        await db_pool.close()
+        await engine.dispose()
 
-    # Корректное завершение
-    await http_client.aclose()
-    await db_pool.close()
-    yield
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(users.router, prefix="/api/v1")
@@ -65,9 +67,9 @@ app.include_router(orders.router, prefix="/api/v1")
 app.include_router(products.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(support.router, prefix="/api/v1")
+app.include_router(background.router)
 
 cache_service = CacheService()
-
 
 app.add_middleware(
     CORSMiddleware,
@@ -94,13 +96,20 @@ logging.basicConfig(
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    start_time = time.perf_counter()
-    logger.info(f"Запрос: {request.method} {request.url.path}")
-    response = await call_next(request)
-    process_time = time.perf_counter() - start_time
-    logger.info(f"Ответ: {response.status_code}, время: {process_time:.3f} сек")
-    response.headers["X-Process-Time"] = str(process_time)
-    return response
+    try:
+        start_time = time.perf_counter()
+        logger.info(f"Запрос: {request.method} {request.url.path}")
+        response = await call_next(request)
+        process_time = time.perf_counter() - start_time
+        logger.info(f"Ответ: {response.status_code}, время: {process_time:.3f} сек")
+        response.headers["X-Process-Time"] = str(process_time)
+        return response
+    except Exception:
+        logger.exception("Необработанная ошибка")
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Внутренняя ошибка сервера"},
+        )
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -135,30 +144,12 @@ def add_product_endpoint(product: ProductCreate, background_tasks: BackgroundTas
     })
     return new_product
 
-"""Устаревшие эндпоинты"""
-# @app.get("/products/{product_id}")
-# def get_product_endpoint(product_id: int):
-#     """Получить товар по ID"""
-#     cached_product = cache_service.get_product_by_id(product_id)
-#     if cached_product:
-#         return cached_product
-    
-#     product = get_product_by_id(product_id)
-#     if product:
-#         cache_service.set_product(product_id, product)
-#         return product
-#     else:
-#         raise HTTPException(
-#             status_code=status.HTTP_404_NOT_FOUND,
-#             detail=f"Товар с id={product_id} не найден"
-#         )
-
 
 @app.put("/products/{product_id}")
 def update_product_endpoint(product_id: int, product_data: ProductUpdate):
     if get_product_by_id(product_id) is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Товар не найден"
             )
     update_product(product_id, product_data.name, product_data.price, product_data.stock)
@@ -170,67 +161,39 @@ def delete_product_endpoint(product_id: int):
     deleted = delete_product(product_id)
     if not deleted:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Товар не найден"
             )
     return {"message": "Товар удален"}
 
-"""Устаревшие эндпоинты"""
-# @app.post("/orders", status_code=status.HTTP_201_CREATED)
-# def create_order_endpoint(order: OrderCreate):
-#     """Создать новый заказ"""
-#     try:
-#         new_order = create_order(order.user_id, order.product_id, order.quantity)
-#         return {"message": "Заказ создан", "order": new_order}
-    
-#     except Exception as e:
-#         raise HTTPException(
-#             status_code=status.HTTP_400_BAD_REQUEST,
-#             detail=str(e)
-#         )
-
-@app.get("/orders/{order_id}")
-def get_order_endpoint(order_id: int):
-    order = get_order(order_id)
-    return order
-
-    
-@app.get("/users")
-def get_users_endpoint(limit: int = 10, offset: int = 0):
-    """Получить список пользователей"""
-    users = get_users(limit, offset)
-    return users
-
-
-@app.get("/users/{user_id}")
-def get_user_endpoint(user_id: int):
-    """Получить пользователя по ID"""
-    user = get_user_by_id(user_id)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Пользователь с id={user_id} не найден"
-        )
-    return user
-
-
-@app.post("/users", status_code=status.HTTP_201_CREATED)
-def create_user_endpoint(user: UserCreate):
-    """Создать нового пользователя"""
+@app.post("/orders", status_code=status.HTTP_201_CREATED)
+async def create_order_endpoint(
+    request: LegacyOrderCreate,
+    service: OrderService = Depends(get_order_service),
+    users: UserRepository = Depends(get_user_repository),
+):
+    if await users.get_by_id(request.user_id) is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
     try:
-        new_user = create_user(user.name, user.email)
-        save_log({
-            "title": "create_user",
-            "user": user.name,
-            "email": user.email
-            })
-    except ValidationEmailError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+        order = await service.create_order(
+            user_id=request.user_id,
+            product_id=request.product_id,
+            quantity=request.quantity,
         )
-    return new_user
-    
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except InsufficientStockError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    return {
+        "id": order.id,
+        "user_id": order.user_id,
+        "product_id": request.product_id,
+        "quantity": request.quantity,
+        "message": "Заказ создан",
+    }
+
+
 def test_api():
     client = TestClient(app)
 
@@ -281,106 +244,10 @@ def test_api():
     assert response.status_code == 201
     print("POST /users: OK")
 
-if __name__ == "__main__": 
+if __name__ == "__main__":
     test_api()
     print("Зарегистрированные классы:")
     for name, cls in ModelRegistryMeta._registry.items():
         print(f"  {name}: {cls}")
     print(ModelRegistryMeta._registry)
     uvicorn.run("src.api.main:app", reload=True)
-
-"""НИЖЕ ВСЕ УЧЕБНЫЕ ВСТАВКИ"""
-# # Версия 1
-# v1_router = APIRouter(prefix="/api/v1", tags=["v1"])
-
-# @v1_router.get("/products")
-# def get_products_v1(
-#     response: Response,
-#     authorization: str = Header(None),
-#     limit: int = 10, 
-#     offset: int = 0
-#     ):
-#     """Получить список товаров с кэшированием"""
-#     if not authorization or not authorization.startswith("Bearer "):
-#         raise HTTPException(
-#             status_code=status.HTTP_401_UNAUTHORIZED,
-#             detail="Требуется токен аутентификации"
-#             )
-
-#     token = authorization.removeprefix("Bearer ")
-#     # Проверка токена (упрощённая)
-#     if token != "valid_token":
-#         raise HTTPException(
-#             status_code=status.HTTP_401_UNAUTHORIZED,
-#             detail="Неверный токен",
-#             )
-#     # Проверка кэша
-#     cached_products = cache_service.get_products_page(limit, offset)
-#     if cached_products:
-#         return cached_products
-
-#     # Запрос к БД
-#     products_data = get_products_page(limit, offset)
-    
-#     # Установка заголовков кэширования
-#     response.headers["Cache-Control"] = "max-age=3600"  # Кэшировать на 1 час
-
-#     if products_data:
-#         cache_service.set_products(products_data, limit=limit, offset=offset)
-#         return products_data
-#     else:
-#         return []
-
-# # Версия 2
-# v2_router = APIRouter(prefix="/api/v2", tags=["v2"])
-
-# @v2_router.get("/products")
-# async def get_products_v2(
-#     response: Response,
-#     authorization: str = Header(None),
-#     page: int = Query(1, ge=1, description="Номер страницы"),
-#     per_page: int = Query(10, ge=1, le=100, description="Количество на странице")
-#     ):
-#     """Получить список товаров с кэшированием"""
-
-#     offset = (page - 1) * per_page
-
-#     if not authorization or not authorization.startswith("Bearer "):
-#         raise HTTPException(
-#             status_code=status.HTTP_401_UNAUTHORIZED,
-#             detail="Требуется токен аутентификации"
-#             )
-
-#     token = authorization.removeprefix("Bearer ")
-#     # Проверка токена (упрощённая)
-#     if token != "valid_token":
-#         raise HTTPException(
-#             status_code=status.HTTP_401_UNAUTHORIZED,
-#             detail="Неверный токен",
-#             )
-#     # Проверка кэша
-#     cached_products = cache_service.get_products_page(per_page, offset)
-#     if cached_products:
-#         return cached_products
-
-#     # Запрос к БД
-#     products_data = await get_products_page(per_page, offset)
-#     total = await get_count_products()
-
-#     # Установка заголовков кэширования
-#     response.headers["Cache-Control"] = "max-age=3600"  # Кэшировать на 1 час
-
-#     if products_data:
-#         cache_service.set_products(products_data, per_page=per_page, offset=offset)
-#         return {
-#                 "products": products,
-#                 "pagination": {
-#                 "page": page,
-#                 "per_page": per_page,
-#                 "total": total,
-#                 "pages": (total + per_page - 1) // per_page
-#                 }
-#                 }
-    
-#     else:
-#         return []

@@ -2,6 +2,7 @@ import bcrypt
 from datetime import datetime, timedelta, timezone
 import jwt
 from src.core.config import settings
+import uuid
 
 
 def hash_password(password: str) -> str:
@@ -15,6 +16,7 @@ def _create_token(user_id: int, token_type: str, ttl: timedelta) -> str:
     payload = {
         "sub": str(user_id),   # PyJWT требует, чтобы sub был строкой
         "type": token_type,    # "access" или "refresh"
+        "jti": str(uuid.uuid4()),
         "iat": now,
         "exp": now + ttl,      # TTL: после этого момента токен недействителен
     }
@@ -29,9 +31,9 @@ def create_refresh_token(user_id: int) -> str:
     return _create_token(user_id, "refresh", timedelta(days=settings.refresh_token_ttl_days))
 
 
-def decode_token(token: str, expected_type: str) -> int:
+def decode_token(token: str, expected_type: str) -> dict:
     """Проверить подпись, срок и тип токена. Вернуть user_id или бросить jwt.InvalidTokenError."""
     payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     if payload.get("type") != expected_type:
         raise jwt.InvalidTokenError("Неверный тип токена")
-    return int(payload["sub"])
+    return payload

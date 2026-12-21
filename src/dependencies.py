@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from openai import AsyncOpenAI
 from src.repositories.order_repository import OrderRepository
+from src.repositories.outbox_repository import OutboxRepository
 from src.repositories.product_repository import ProductRepository
 from src.repositories.user_repository import UserRepository
 from src.services.cache_service import CacheService
@@ -44,24 +45,31 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
         async with session.begin():
             yield session
 
-async def get_user_repository(session: AsyncSession = Depends(get_session)) -> UserRepository:
+async def get_user_repository(session: AsyncSession = Depends(get_session, scope="function")) -> UserRepository:
     """Репозиторий пользователей"""
     return UserRepository(session)
 
-async def get_product_repository(session: AsyncSession = Depends(get_session)) -> ProductRepository:
-    """Репозиторий товаров."""
+async def get_product_repository(session: AsyncSession = Depends(get_session, scope="function")) -> ProductRepository:
+    """Репозиторий товаров"""
     return ProductRepository(session)
 
-async def get_order_repository(session: AsyncSession = Depends(get_session)) -> OrderRepository:
-    """Репозиторий заказов."""
+async def get_order_repository(session: AsyncSession = Depends(get_session, scope="function")) -> OrderRepository:
+    """Репозиторий заказов"""
     return OrderRepository(session)
+
+async def get_outbox_repository(session: AsyncSession = Depends(get_session, scope="function")) -> OutboxRepository:
+    """Репозиторий задач для брокеров"""
+    return OutboxRepository(session)
 
 async def get_cache_service() -> CacheService:
     """Сервис кеширования Redis"""
     return CacheService()
 
-async def get_user_service(user_repo: UserRepository = Depends(get_user_repository)) -> UserService:
-    return UserService(user_repo=user_repo)
+async def get_user_service(
+        user_repo: UserRepository = Depends(get_user_repository), 
+        cache: CacheService = Depends(get_cache_service),
+        ) -> UserService:
+    return UserService(user_repo=user_repo, cache=cache)
 
 async def get_product_service(
     product_repo: ProductRepository = Depends(get_product_repository),
@@ -72,9 +80,10 @@ async def get_product_service(
 async def get_order_service(
     order_repo: OrderRepository = Depends(get_order_repository),
     product_repo: ProductRepository = Depends(get_product_repository),
+    outbox_repo: OutboxRepository = Depends(get_outbox_repository),
     ) -> OrderService:
     """Сервис заказов со всеми зависимостями."""
-    return OrderService(order_repo=order_repo, product_repo=product_repo)
+    return OrderService(order_repo=order_repo, product_repo=product_repo, outbox_repo=outbox_repo)
 
 async def get_payment_service(
     order_repo: OrderRepository = Depends(get_order_repository),
@@ -85,17 +94,20 @@ async def get_payment_service(
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     user_repo: UserRepository = Depends(get_user_repository),
+    cache: CacheService = Depends(get_cache_service)
     ) -> User:
     """Достать пользователя из заголовка Authorization: Bearer <access_token>."""
     try:
-        user_id = decode_token(credentials.credentials, expected_type="access")
+        payload = decode_token(credentials.credentials, expected_type="access")
     except jwt.InvalidTokenError:
         raise HTTPException(
             status_code=401,
             detail="Недействительный или истёкший токен",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user = await user_repo.get_by_id(user_id)
+    if await cache.is_blacklisted(payload["jti"]):
+        raise HTTPException(status_code=401, detail="Токен отозван")
+    user = await user_repo.get_by_id(int(payload["sub"]))
     if user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
     return user

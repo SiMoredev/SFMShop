@@ -1,14 +1,16 @@
 # Файл src/services/product_service.py
 from src.database.models import User
 from src.repositories.user_repository import UserRepository
-from src.core.security import hash_password
-import asyncio
 from src.core.security import hash_password, verify_password
+import asyncio
+from datetime import datetime, timezone
+from src.services.cache_service import CacheService
 
 
 class UserService:
-    def __init__(self, user_repo: UserRepository):
+    def __init__(self, user_repo: UserRepository, cache: CacheService):
         self.user_repo = user_repo
+        self.cache = cache
 
     async def create_user(self, name: str, email: str, password: str) -> User:
         """Создать пользователя (Эндпоинт POST /users)"""
@@ -27,6 +29,12 @@ class UserService:
             return None
         is_valid = await asyncio.to_thread(verify_password, password, user.hashed_password)
         return user if is_valid else None
+
+    async def logout(self, payload: dict):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ttl = payload["exp"] - now          # сколько токену осталось жить
+        if ttl > 0:
+            await self.cache.add_to_blacklist(payload["jti"], ttl)
 
     async def get_user_by_id(self, user_id: int) -> User | None:
         """Получить пользователя по ID (эндпоинт GET /users/{user_id})."""

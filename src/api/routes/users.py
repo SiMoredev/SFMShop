@@ -23,7 +23,7 @@ async def create_user(
 
 
 @router.get("/{user_id}", response_model=UserResponse)
-async def get_product(user_id: int, service: UserService = Depends(get_user_service)):
+async def get_user(user_id: int, service: UserService = Depends(get_user_service)):
     try:
         return await service.user_repo.get_by_id(user_id)
     except ValueError as e:

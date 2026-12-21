@@ -1,0 +1,117 @@
+services:
+  migrate:
+    build: .
+    command: alembic upgrade head
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    env_file:
+      - .env
+  api:
+    build: .
+    working_dir: /sfmshop  # ← важно!
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    restart: always
+    ports:
+      - "127.0.0.1:${SFMSHOP_API_PORT:-8000}:8000"
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - MONGO_HOST=mongo
+      - REDIS_HOST=redis
+    volumes:
+      # 🔥 Пробрасываем локальную папку в контейнер
+      - ./:/sfmshop  # Путь внутри контейнера должен совпадать с WORKDIR в Dockerfile
+      # Исключаем синхронизацию лишних файлов (опционально, но рекомендуется)
+      - /sfmshop/.venv
+      - /sfmshop/__pycache__
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - .env
+  db:
+    image: postgres:16
+    container_name: shop
+    restart: always
+    environment:
+      - POSTGRES_USER=${DB_USER}
+      - POSTGRES_DB=${DB_NAME}
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - shop_data:/var/lib/postgresql/data
+      - ./src/scripts/db.sql:/docker-entrypoint-initdb.d/01-sfmshop.sql:ro
+    env_file:
+      - .env
+  redis:
+    image: redis:8.8-alpine
+    command: ["redis-server", "--save", "60", "1"]
+  mongo:
+    image: mongo:7.0
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  consumer:
+    build: .
+    command: ["python", "-m", "src.services.queue_consumer"]
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      MONGO_HOST: mongo
+      RABBITMQ_HOST: rabbitmq
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-orders@example.test}
+    depends_on:
+      mailpit:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+  producer:
+    build: .
+    command: ["python", "-m", "src.services.queue_producer"]
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  shop_data:
+  rabbitmq_data:

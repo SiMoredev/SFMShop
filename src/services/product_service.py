@@ -1,5 +1,5 @@
 # Файл src/services/product_service.py
-from src.schemas.product import ProductResponse
+from src.schemas.product import ProductCreate, ProductResponse
 from src.repositories.product_repository import ProductRepository
 from src.services.cache_service import CacheService
 
@@ -8,6 +8,9 @@ class ProductService:
     def __init__(self, product_repo: ProductRepository, cache: CacheService):
         self.product_repo = product_repo
         self.cache = cache
+
+    async def add_product(self, product: ProductCreate):
+        await self.product_repo.create(product)
 
     async def get_product(self, product_id: int) -> dict | None:
         """Получить заказ по ID."""
@@ -32,6 +35,9 @@ class ProductService:
         data = [ProductResponse.model_validate(p).model_dump(mode="json") for p in products]
         await self.cache.set_products(data, limit=limit, offset=skip)
         return data
+
+    async def delete_product(self, product_id: int):
+        await self.product_repo.delete_product(product_id)
 
     async def search_products(
         self,
