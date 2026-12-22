@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sfmshop-rabbitmq-data
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sfmshop-rabbitmq
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: sfmshop-rabbitmq
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      containers:
+      - name: sfmshop-rabbitmq
+        image: rabbitmq:4.4.1-management
+        env:
+        - name: RABBITMQ_DEFAULT_USER
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-credentials
+              key: username
+        - name: RABBITMQ_DEFAULT_PASS
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-credentials
+              key: password
+        readinessProbe:
+          tcpSocket:
+            port: 5672
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/rabbitmq
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: sfmshop-rabbitmq-data
+      hostname: sfmshop-rabbitmq
+  strategy:
+    type: Recreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sfmshop-rabbitmq
+spec:
+  selector:
+    app: sfmshop-rabbitmq
+  ports:
+  - port: 5672
+  clusterIP: None
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sfmshop-mailpit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: sfmshop-mailpit
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      containers:
+      - name: sfmshop-mailpit
+        image: axllent/mailpit:v1.27.4
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sfmshop-mailpit
+spec:
+  selector:
+    app: sfmshop-mailpit
+  ports:
+  - port: 1025
+  clusterIP: None

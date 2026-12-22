@@ -1,0 +1,49 @@
+# k8s/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sfmshop-deployment
+spec:
+  selector:
+    matchLabels:
+      app: sfmshop
+  template:
+    metadata:
+      labels:
+        app: sfmshop
+    spec:
+      containers:
+      - name: app
+        image: sfmshop:latest
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 100m
+        readinessProbe:
+          httpGet:
+            path: /openapi.json
+            port: 8000
+        ports:
+        - containerPort: 8000
+        env:
+        # имена переменных повторяют os.getenv в коде проекта
+        - name: DB_HOST
+          value: "sfmshop-postgres"
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_NAME
+          value: "sfmshop"
+        - name: DB_USER
+          value: "postgres"
+        - name: REDIS_HOST
+          value: "sfmshop-redis"
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: db-password
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: jwt_secret

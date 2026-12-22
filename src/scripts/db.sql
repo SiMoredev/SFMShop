@@ -47,4 +47,4 @@ INSERT INTO order_items (order_id, product_id, quantity, price) VALUES
     (1, 1, 3, 1500),
     (2, 5, 5, 100);
 
-COALESCE
+CREATE INDEX idx_user_id_orders ON orders (user_id);

@@ -1,6 +1,8 @@
 
+from typing import Any
 from sqlalchemy import CheckConstraint, create_engine, String, Numeric, ForeignKey, DateTime, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.dialects.postgresql import JSONB
 from datetime import datetime, timezone
 from decimal import Decimal
 import os
@@ -19,8 +21,9 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     balance: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, server_default="0")
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, 
+        DateTime(timezone=True), 
         default=lambda: datetime.now(timezone.utc), 
         server_default=func.now()
         )
@@ -32,7 +35,6 @@ class User(Base):
         )
 
 
-
 class Product(Base):
     """Модель товара"""
     __tablename__ = "products"
@@ -42,7 +44,7 @@ class Product(Base):
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     stock: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, 
+        DateTime(timezone=True), 
         default=lambda: datetime.now(timezone.utc), 
         server_default=func.now()
         )
@@ -59,12 +61,10 @@ class Order(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    product_id: Mapped[int] = mapped_column(ForeignKey('products.id'))
-    quantity: Mapped[int] = mapped_column(default=1)
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, 
+        DateTime(timezone=True), 
         default=lambda: datetime.now(timezone.utc), 
         server_default=func.now()
         )
@@ -95,10 +95,40 @@ class OrderItems(Base):
     order: Mapped["Order"] = relationship(back_populates="order_items")
 
 
+class OutboxEvent(Base):
+    """Модель Transaction outbox для брокеров"""
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(nullable=False, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now()
+        )
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True)
+
+
+class OrderTaskResult(Base):
+    """Результат задачи, сохранённый до подтверждения сообщения."""
+    __tablename__ = "order_task_results"
+
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
+    )
+    task: Mapped[str] = mapped_column(String(32), primary_key=True)
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
 load_dotenv()
 
 engine = create_engine(
-    f"postgresql://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
+    f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
     f"{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
     )
 
