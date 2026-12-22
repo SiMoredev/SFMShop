@@ -1,6 +1,5 @@
 # Файл src/api/auth.py
-from aiohttp import payload
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from src.api.models.user import User
 from src.core.security import create_refresh_token, create_access_token, decode_token
@@ -39,9 +38,10 @@ async def register(
 
 
 @router.post("/login", response_model=TokenResponse)
-@limiter.limit("5/min")
+@limiter.limit("5/minute")
 async def login(
     request: Request,
+    response: Response,
     data: LoginRequest,
     service: UserService = Depends(get_user_service),
 ):

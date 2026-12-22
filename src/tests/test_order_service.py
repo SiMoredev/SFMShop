@@ -6,6 +6,7 @@ from src.repositories.order_repository import OrderRepository
 from src.repositories.product_repository import ProductRepository
 from src.repositories.outbox_repository import OutboxRepository
 
+
 def test_bulk_discount():
     """Скидка 10% при заказе от 10 штук."""
     service = OrderService(

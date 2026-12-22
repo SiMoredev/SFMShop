@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from starlette import status
+from src.core.constants import POSTGRES_INT32_MAX
 from src.dependencies import get_user_service
 from src.schemas.user import UserCreate, UserResponse
 from src.services.user_service import UserService
 from src.core.exceptions import NotUniqueEmailError
+from src.api.limiter import limiter
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -23,8 +26,21 @@ async def create_user(
 
 
 @router.get("/{user_id}", response_model=UserResponse)
-async def get_user(user_id: int, service: UserService = Depends(get_user_service)):
+@limiter.limit("10/minute")
+async def get_user(
+    request: Request,
+    response: Response,
+    user_id: int = Path(ge=1, le=POSTGRES_INT32_MAX),
+    service: UserService = Depends(get_user_service),
+):
     try:
-        return await service.user_repo.get_by_id(user_id)
+        user = await service.user_repo.get_by_id(user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Пользователь с id={user_id} не найден",
+            )
+        return user
+
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

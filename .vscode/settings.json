@@ -1,4 +1,10 @@
 {
     "python.analysis.autoImportCompletions": true,
-    "python.analysis.languageServerMode": "default"
+    "python.analysis.languageServerMode": "default",
+    "yaml.schemas": {
+        "kubernetes": [
+            "k8s/*.yaml",
+            "k8s/*.yml"
+        ]
+    }
 }

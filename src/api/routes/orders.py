@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
-
+from fastapi import APIRouter, Depends, HTTPException, Path
+from src.core.constants import POSTGRES_INT32_MAX
 from src.core.exceptions import InsufficientFundsError, InsufficientStockError, InvalidOrderError
 from src.database.models import User
 from src.dependencies import get_current_user, get_order_service, get_payment_service
@@ -32,7 +32,7 @@ async def create_order(
 
 @router.post("/{order_id}/process", response_model=OrderResponse)
 async def process_order(
-    order_id: int,
+    order_id: int = Path(ge=1, le=POSTGRES_INT32_MAX),
     current_user: User = Depends(get_current_user),
     service: OrderService = Depends(get_order_service),
 ):
@@ -46,7 +46,7 @@ async def process_order(
 
 @router.post("/{order_id}/pay", response_model=OrderResponse)
 async def pay_order(
-    order_id: int,
+    order_id: int = Path(ge=1, le=POSTGRES_INT32_MAX),
     current_user: User = Depends(get_current_user),
     service: PaymentService = Depends(get_payment_service),
 ):
@@ -62,7 +62,7 @@ async def pay_order(
 
 @router.post("/{order_id}/cancel", response_model=OrderResponse)
 async def cancel_order(
-    order_id: int,
+    order_id: int = Path(ge=1, le=POSTGRES_INT32_MAX),
     current_user: User = Depends(get_current_user),
     service: OrderService = Depends(get_order_service),
 ):
@@ -76,7 +76,7 @@ async def cancel_order(
 
 @router.get("/{order_id}", response_model=OrderResponse)
 async def get_order(
-    order_id: int,
+    order_id: int = Path(ge=1, le=POSTGRES_INT32_MAX),
     current_user: User = Depends(get_current_user),
     service: OrderService = Depends(get_order_service),
 ):

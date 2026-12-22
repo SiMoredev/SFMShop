@@ -7,6 +7,59 @@ from pymongo.errors import PyMongoError
 
 load_dotenv()
 
+class LogService:
+    """Записывает события приложения в файл и консоль."""
+
+    def __init__(self) -> None:
+        self.logger = logging.getLogger("src")
+
+    def configure(self, log_file: str = "app.log", level: int | str = logging.INFO) -> None:
+        self.logger.setLevel(level)
+        if self.logger.handlers:
+            return
+
+        formatter = logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+        self.logger.propagate = False
+        console = logging.StreamHandler()
+        console.setFormatter(formatter)
+        self.logger.addHandler(console)
+        try:
+            file = logging.FileHandler(log_file, encoding="utf-8")
+        except OSError:
+            self.logger.warning("Не удалось открыть файл логов %s", log_file, exc_info=True)
+        else:
+            file.setFormatter(formatter)
+            self.logger.addHandler(file)
+
+    def _write(self, level: int, message: str, fields: dict, *, exc_info: bool = False) -> None:
+        if fields:
+            self.logger.log(level, "%s | %s", message, fields, exc_info=exc_info)
+        else:
+            self.logger.log(level, message, exc_info=exc_info)
+
+    def debug(self, message: str, **fields) -> None:
+        self._write(logging.DEBUG, message, fields)
+
+    def info(self, message: str, **fields) -> None:
+        self._write(logging.INFO, message, fields)
+
+    def warning(self, message: str, **fields) -> None:
+        self._write(logging.WARNING, message, fields)
+
+    def error(self, message: str, **fields) -> None:
+        self._write(logging.ERROR, message, fields)
+
+    def exception(self, message: str, **fields) -> None:
+        self._write(logging.ERROR, message, fields, exc_info=True)
+
+    def critical(self, message: str, **fields) -> None:
+        self._write(logging.CRITICAL, message, fields)
+
+
+log_service = LogService()
 logger = logging.getLogger(__name__)
 
 client = MongoClient(

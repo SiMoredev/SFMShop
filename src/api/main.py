@@ -3,7 +3,6 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request, Background
 from fastapi.responses import JSONResponse
 import uvicorn
 from src.core.config import settings
-from fastapi.testclient import TestClient
 from src.database.queries_orm import (
     get_product_by_id,
     update_product, add_product, delete_product,
@@ -16,15 +15,12 @@ from src.services.order_service import OrderService
 from src.schemas.product import ProductCreate, ProductUpdate
 from src.api.models.metaclasses import ModelRegistryMeta
 from src.services.cache_service import CacheService
-from src.services.log_service import save_log, init_logs_indexes
+from src.services.log_service import init_logs_indexes, log_service, save_log
 import traceback
-import logging
 from fastapi.concurrency import run_in_threadpool
 from contextlib import asynccontextmanager
 import asyncpg
 import httpx
-import os
-from dotenv import load_dotenv
 from fastapi.middleware.cors import CORSMiddleware
 import time
 from slowapi import _rate_limit_exceeded_handler
@@ -32,26 +28,29 @@ from slowapi.errors import RateLimitExceeded
 from src.api.routes import orders, products, users, auth, support, background
 from src.api.limiter import limiter
 
-load_dotenv()
-
 db_pool: asyncpg.Pool | None = None
 http_client: httpx.AsyncClient | None = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    log_service.configure(
+        log_file=settings.log_file,
+        level=settings.log_level.upper(),
+    )
     await run_in_threadpool(init_logs_indexes)
     global db_pool, http_client
 
     # Создание пула БД и HTTP-клиента при старте
     db_pool = await asyncpg.create_pool(
-        (
-        f"postgresql://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
-        f"{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
-        ),
+        user=settings.db_user,
+        password=settings.db_password,
+        host=settings.db_host,
+        port=settings.db_port,
+        database=settings.db_name,
         min_size=10,
         max_size=20,
-        command_timeout=10
-        )
+        command_timeout=10,
+    )
     http_client = httpx.AsyncClient(timeout=5.0)
     try:
         yield
@@ -61,7 +60,7 @@ async def lifespan(app: FastAPI):
         await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, debug=settings.debug)
 app.include_router(users.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")
 app.include_router(products.router, prefix="/api/v1")
@@ -86,33 +85,30 @@ app.add_exception_handler(
     _rate_limit_exceeded_handler, #type: ignore[arg-type]
     )
 
-logger = logging.getLogger(__name__)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    filename="app.log",
-)
-
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
+    start_time = time.perf_counter()
+    log_service.debug("Входящий HTTP-запрос", method=request.method, path=request.url.path)
     try:
-        start_time = time.perf_counter()
-        logger.info(f"Запрос: {request.method} {request.url.path}")
         response = await call_next(request)
-        process_time = time.perf_counter() - start_time
-        logger.info(f"Ответ: {response.status_code}, время: {process_time:.3f} сек")
-        response.headers["X-Process-Time"] = str(process_time)
-        return response
-    except Exception:
-        logger.exception("Необработанная ошибка")
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Внутренняя ошибка сервера"},
-        )
+    except Exception as error:
+        response = await global_exception_handler(request, error)
+
+    process_time = time.perf_counter() - start_time
+    log_service.info(
+        "HTTP-запрос завершён",
+        method=request.method,
+        path=request.url.path,
+        status_code=response.status_code,
+        duration_ms=round(process_time * 1000, 2),
+    )
+    response.headers["X-Process-Time"] = str(process_time)
+    return response
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
+    log_service.exception("Необработанная ошибка", method=request.method, path=request.url.path)
     try:
         await run_in_threadpool(save_log, {
             "type": "error",
@@ -124,7 +120,7 @@ async def global_exception_handler(request: Request, exc: Exception):
             "traceback": "".join(traceback.format_exception(exc)),
         })
     except Exception:
-        logger.exception("Не удалось записать ошибку в MongoDB")
+        log_service.exception("Не удалось записать ошибку в MongoDB")
 
     return JSONResponse(
         status_code=500,
@@ -135,6 +131,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 @app.post("/products", status_code=status.HTTP_201_CREATED)
 def add_product_endpoint(product: ProductCreate, background_tasks: BackgroundTasks):
     new_product = add_product(product.name, product.price, product.stock)
+    log_service.info("Товар создан", product_id=new_product["id"])
     background_tasks.add_task(save_log, {
         "type": "event",
         "event": "product_created",
@@ -194,58 +191,7 @@ async def create_order_endpoint(
     }
 
 
-def test_api():
-    client = TestClient(app)
-
-    # Тест POST /products
-    response = client.post("/products", json={"name": "Sweets", "price": 1000, "stock": 55})
-    assert response.status_code == 201
-    print(response.json())
-    new_id = response.json()["id"]
-    print("POST /products: OK")
-
-    # Тест GET /products
-    response = client.get("/products")
-    assert response.status_code == 200
-    print("GET /products: OK")
-
-    # Тест GET /products/{id}
-    response = client.get("/products/1")
-    assert response.status_code == 200
-    print("GET /products/1: OK")
-
-    # Тест PUT /products/{id}
-    response = client.put("/products/1", json={"name": "Bread", "price": 100, "stock": 10})
-    assert response.status_code == 200
-    print("PUT /products/1: OK")
-
-    # Тест DELETE /products/{id}
-    response = client.delete(f"/products/{new_id}")
-    assert response.status_code == 200
-    print(f"DELETE /products/{new_id}: OK")
-
-    # Тест POST /orders
-    response = client.post("/orders", json={"user_id": 1, "product_id": 2, "stock": 1})
-    assert response.status_code == 201
-    print("POST /orders: OK")
-
-    # Тест GET /users
-    response = client.get("/users")
-    assert response.status_code == 200
-    print("GET /users: OK")
-
-    # Тест GET /users/1
-    response = client.get("/users/1")
-    assert response.status_code == 200
-    print("GET /users/1: OK")
-
-    # Тест POST /users
-    response = client.post("/users", json={"name": "Andrey", "email": "andrey@yandex.ru"})
-    assert response.status_code == 201
-    print("POST /users: OK")
-
 if __name__ == "__main__":
-    test_api()
     print("Зарегистрированные классы:")
     for name, cls in ModelRegistryMeta._registry.items():
         print(f"  {name}: {cls}")

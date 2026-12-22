@@ -21,7 +21,7 @@ services:
         condition: service_healthy
     restart: always
     ports:
-      - "127.0.0.1:${SFMSHOP_API_PORT:-8000}:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - DB_HOST=db
       - DB_PORT=5432
@@ -33,7 +33,8 @@ services:
       # Исключаем синхронизацию лишних файлов (опционально, но рекомендуется)
       - /sfmshop/.venv
       - /sfmshop/__pycache__
-    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "src"]
+
     env_file:
       - .env
   db:
@@ -51,7 +52,7 @@ services:
       start_period: 30s
       timeout: 10s
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - shop_data:/var/lib/postgresql/data
       - ./src/scripts/db.sql:/docker-entrypoint-initdb.d/01-sfmshop.sql:ro

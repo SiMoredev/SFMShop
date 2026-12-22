@@ -7,6 +7,7 @@ from src.repositories.product_repository import ProductRepository
 from src.core.exceptions import InsufficientStockError, InvalidOrderError
 from src.core.order_status import change_status
 from src.schemas.outbox import OutboxCreate
+from src.services.log_service import log_service
 
 
 class OrderService:
@@ -33,11 +34,20 @@ class OrderService:
         quantity: int,
         ) -> Order:
         """Создать заказ с проверкой остатков и расчётом скидки."""
+        log_service.debug("Запрос на создание заказа", user_id=user_id, product_id=product_id, quantity=quantity)
         product = await self.product_repo.get_by_id(product_id, for_update=True)
         if product is None:
+            log_service.warning("Товар для заказа не найден", user_id=user_id, product_id=product_id)
             raise ValueError(f"Товар {product_id} не найден")
 
         if product.stock < quantity:
+            log_service.warning(
+                "Недостаточно товара для заказа",
+                user_id=user_id,
+                product_id=product_id,
+                quantity=quantity,
+                stock=product.stock,
+            )
             raise InsufficientStockError(
                 f"На складе {product.stock} шт., запрошено {quantity}"
                 )
@@ -61,6 +71,7 @@ class OrderService:
             )
         )
 
+        log_service.info("Заказ и событие outbox подготовлены", order_id=order.id, user_id=user_id)
         return order
 
     def _calculate_total(self, price: Decimal, quantity: int) -> Decimal:
