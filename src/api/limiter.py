@@ -1,16 +1,13 @@
 # Файл src/api/limiter.py
-import os
-
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
+from src.core.config import settings
 
 # Клиента различаем по IP-адресу
 limiter = Limiter(
     key_func=get_remote_address,
-    storage_uri=os.getenv(
-        "RATE_LIMIT_STORAGE_URI", f"redis://{os.getenv('REDIS_HOST', 'localhost')}:6379/1"
-    ),
+    storage_uri=settings.rate_limit_storage_uri or settings.redis_url(settings.redis_limiter_db),
     headers_enabled=True,
     in_memory_fallback_enabled=True,
 )

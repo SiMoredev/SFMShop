@@ -1,7 +1,8 @@
-import time
 import statistics
+import time
 from contextlib import contextmanager
 from decimal import Decimal
+
 from src.database.connection import connect_to_db
 
 
@@ -49,4 +50,4 @@ def measure_index_performance(price, repeats=5):
 
 
 if __name__ == "__main__":
-    measure_index_performance(Decimal("99999"))
+    measure_index_performance(Decimal(99999))

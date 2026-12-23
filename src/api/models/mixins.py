@@ -1,5 +1,6 @@
 import json
 
+
 class LoggableMixin:
     """Миксин для логирования"""
 

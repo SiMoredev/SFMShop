@@ -1,12 +1,11 @@
 # src/database/queries.py — текущие версии на сыром SQL (ЭТО переписываешь на ORM)
-from typing import Optional
-from pydantic import EmailStr
 from decimal import Decimal
 
-from requests import session
-from src.database.models import OrderItems, Product, get_session, Order, User
+from pydantic import EmailStr
 from sqlalchemy import select, update
 from sqlalchemy.orm import joinedload, selectinload
+
+from src.database.models import Order, OrderItems, Product, User, get_session
 
 
 def create_user(name: str, email: EmailStr):
@@ -18,7 +17,7 @@ def create_user(name: str, email: EmailStr):
         session.commit()
         user_id = user.id
         return user_id
-    except Exception as e:
+    except Exception:
         session.rollback()
         raise
     finally:
@@ -63,7 +62,7 @@ def add_product(name: str, price: Decimal, stock: int=0):
         session.commit()
         product_id = product.id
         return {"id": product_id}
-    except Exception as e:
+    except Exception:
         session.rollback()
         raise
     finally:
@@ -78,7 +77,7 @@ def update_product(product_id: int, name: str, price: Decimal, stock: int):
             .values(name=name, price=price, stock=stock)
         )
         session.commit()
-    except Exception as e:
+    except Exception:
         session.rollback()
         raise
     finally:
@@ -97,7 +96,7 @@ def delete_product(product_id: int) -> bool:
     finally:
         session.close()
 
-def get_products_page(limit: int = 10, offset: int = 0) -> Optional[list]:
+def get_products_page(limit: int = 10, offset: int = 0) -> list | None:
     session = get_session()
     try:
         products = session.execute(select(Product).limit(limit).offset(offset)).scalars().all()
@@ -111,7 +110,7 @@ def get_products_page(limit: int = 10, offset: int = 0) -> Optional[list]:
         session.close()
 
 
-def get_product_by_id(product_id) -> Optional[dict]:
+def get_product_by_id(product_id) -> dict | None:
     session = get_session()
     try:
         product = session.get(Product, product_id)
@@ -249,31 +248,30 @@ def get_orders_with_products(user_id: int):
 
 def process_order(order_id: int):
     """Получить заказ, проверить и перевести в статус processing"""
-    with get_session() as session:
-        with session.begin():
-            # 1. Получение заказа
-            stmt = (
-                select(Order)
-                .options(selectinload(Order.order_items))
-                .where(Order.id == order_id)
-                .with_for_update()
-            )
-            order = session.execute(stmt).scalar_one_or_none()
+    with get_session() as session, session.begin():
+        # 1. Получение заказа
+        stmt = (
+            select(Order)
+            .options(selectinload(Order.order_items))
+            .where(Order.id == order_id)
+            .with_for_update()
+        )
+        order = session.execute(stmt).scalar_one_or_none()
 
-            # 2. Валидация
-            if order is None:
-                return f"Заказ {order_id}: не найден"
-            if order.status != "pending":
-                return f"Заказ {order_id}: уже в статусе {order.status}"
-            if not order.order_items:
-                return f"Заказ {order_id}: нет позиций"
+        # 2. Валидация
+        if order is None:
+            return f"Заказ {order_id}: не найден"
+        if order.status != "pending":
+            return f"Заказ {order_id}: уже в статусе {order.status}"
+        if not order.order_items:
+            return f"Заказ {order_id}: нет позиций"
 
-            items_total = sum(item.price * item.quantity for item in order.order_items)
-            if items_total != order.total:
-                order.status = "error"
-                return f"Заказ {order_id}: сумма не совпадает ({order.total} != {items_total})"
+        items_total = sum(item.price * item.quantity for item in order.order_items)
+        if items_total != order.total:
+            order.status = "error"
+            return f"Заказ {order_id}: сумма не совпадает ({order.total} != {items_total})"
 
-            # 3. Обновление статуса
-            order.status = "processing"
+        # 3. Обновление статуса
+        order.status = "processing"
 
     return f"Заказ {order_id} обработан"

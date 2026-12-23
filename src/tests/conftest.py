@@ -2,7 +2,6 @@ import os
 
 import pytest
 
-
 # SQLAlchemy и настройки JWT загружаются при импорте приложения.
 # Сервисы хранения подменяются в тестах, сетевые соединения здесь не нужны.
 os.environ.setdefault("DB_HOST", "localhost")

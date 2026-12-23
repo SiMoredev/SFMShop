@@ -1,27 +1,44 @@
-# Пример: tests/test_order_service.py
-from unittest.mock import Mock
-from src.services.order_service import OrderService
 from decimal import Decimal
+from unittest.mock import Mock
+
+import pytest
+
 from src.repositories.order_repository import OrderRepository
-from src.repositories.product_repository import ProductRepository
 from src.repositories.outbox_repository import OutboxRepository
+from src.repositories.product_repository import ProductRepository
+from src.services.order_service import OrderService
 
 
-def test_bulk_discount():
-    """Скидка 10% при заказе от 10 штук."""
-    service = OrderService(
-        order_repo=Mock(spec=OrderRepository), # Для _calculate_total не нужен
-        product_repo=Mock(spec=ProductRepository),
-        outbox_repo=Mock(spec=OutboxRepository),
-        )
-    assert service._calculate_total(price=Decimal("1000"), quantity=12) == 10800.0
-
-
-def test_no_discount_below_threshold():
-    """Без скидки при заказе менее 10 штук."""
-    service = OrderService(
+@pytest.fixture
+def order_service() -> OrderService:
+    return OrderService(
         order_repo=Mock(spec=OrderRepository),
         product_repo=Mock(spec=ProductRepository),
         outbox_repo=Mock(spec=OutboxRepository),
-        )
-    assert service._calculate_total(price=Decimal("1000"), quantity=9) == 9000.0
+    )
+
+
+@pytest.mark.parametrize(
+    "price, quantity, expected",
+    [
+        pytest.param("1000", 0, "0.00", id="zero-quantity"),
+        pytest.param("1000", 1, "1000.00", id="one-item"),
+        pytest.param("1000", 9, "9000.00", id="below-threshold"),
+        pytest.param("1000", 10, "9000.00", id="at-threshold"),
+        pytest.param("1000", 11, "9900.00", id="above-threshold"),
+        pytest.param("1000", 12, "10800.00", id="bulk-order"),
+        pytest.param("0", 10, "0.00", id="zero-price"),
+        pytest.param("0.01", 10, "0.09", id="one-kopeck"),
+        # После скидки получаем 0.594, 1.485 и 0.396 соответственно.
+        pytest.param("0.06", 11, "0.59", id="round-down"),
+        pytest.param("0.15", 11, "1.49", id="round-half-up"),
+        pytest.param("0.04", 11, "0.40", id="round-up"),
+    ],
+)
+def test_calculate_total(
+    order_service: OrderService, price: str, quantity: int, expected: str
+) -> None:
+    total = order_service._calculate_total(price=Decimal(price), quantity=quantity)
+
+    assert total == Decimal(expected)
+    assert total.as_tuple().exponent == -2

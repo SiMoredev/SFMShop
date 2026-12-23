@@ -1,8 +1,8 @@
-from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.models import OutboxEvent
 from src.schemas.outbox import OutboxCreate
+
 
 class OutboxRepository:
     """Репозиторий для работы с брокером"""

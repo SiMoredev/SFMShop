@@ -1,5 +1,6 @@
 from src.api.models.metaclasses import ModelRegistryMeta
 
+
 class User(metaclass=ModelRegistryMeta):
 
     def __init__(self, name, email):
@@ -20,6 +21,7 @@ class User(metaclass=ModelRegistryMeta):
 
     @name.setter
     def name(self, value):
-        if value == str:
+        if isinstance(value, str):
             self._name = value
-        else: raise ValueError("Имя должно быть строкой")
+        else:
+            raise TypeError("Имя должно быть строкой")

@@ -1,8 +1,8 @@
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
-from src.core.exceptions import NotUniqueEmailError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.exceptions import NotUniqueEmailError
 from src.database.models import User
 
 

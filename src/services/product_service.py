@@ -1,6 +1,6 @@
 # Файл src/services/product_service.py
-from src.schemas.product import ProductCreate, ProductResponse
 from src.repositories.product_repository import ProductRepository
+from src.schemas.product import ProductCreate, ProductResponse
 from src.services.cache_service import CacheService
 
 

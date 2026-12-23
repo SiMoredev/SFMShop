@@ -8,9 +8,10 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import FastAPI, HTTPException
 
-# from src.database.connection import DB_CONFIG
+from src.core.config import settings
+from src.database.connection import DB_CONFIG
 
-REVIEWS_URL = "https://api.reviews.sfmshop.ru/product"
+REVIEWS_URL = settings.reviews_url
 resources: dict = {}
 
 
@@ -18,7 +19,7 @@ resources: dict = {}
 async def lifespan(app: FastAPI):
     """Пул, клиент Redis и HTTP-сессия живут столько же, сколько приложение"""
     resources["pool"] = await asyncpg.create_pool(**DB_CONFIG, min_size=1, max_size=5)
-    resources["redis"] = aioredis.from_url("redis://localhost:6379", decode_responses=True)
+    resources["redis"] = aioredis.from_url(settings.redis_url(settings.redis_db), decode_responses=True)
     resources["http"] = aiohttp.ClientSession()
     yield
     await resources["http"].close()
@@ -34,9 +35,9 @@ async def get_product_full(product_id: int):
     """Товар, отзывы и просмотры - три источника параллельно"""
 
     async def fetch_product():
-        """Товар из PostgreSQL через репозиторий урока"""
-        repository = ProductRepository(resources["pool"])
-        return await repository.get_by_id(product_id)
+        return await resources["pool"].fetchrow(
+            "SELECT id, name, price, stock FROM products WHERE id = $1", product_id
+        )
 
     async def fetch_reviews():
         """Отзывы: сначала кэш Redis, при промахе - внешний API"""
@@ -52,7 +53,7 @@ async def get_product_full(product_id: int):
                 ) as response:
                 response.raise_for_status()
                 reviews = await response.json()
-        except (aiohttp.ClientError, asyncio.TimeoutError):
+        except (TimeoutError, aiohttp.ClientError):
             return []
 
         await resources["redis"].setex(cache_key, 600, json.dumps(reviews))
@@ -83,7 +84,7 @@ async def fetch_data_async(session, url: str):
         async with session.get(url) as resp:
             resp.raise_for_status()
             return await resp.json()
-    except (aiohttp.ClientError, asyncio.TimeoutError):
+    except (TimeoutError, aiohttp.ClientError):
         return None
 
 async def fetch_multiple_urls_async(urls: list):
@@ -93,5 +94,6 @@ async def fetch_multiple_urls_async(urls: list):
         return await asyncio.gather(*tasks)
 
 
-result = asyncio.run(fetch_data_async("http://127.0.0.1:8000/products/1212"))
-print(result)
+if __name__ == "__main__":
+    results = asyncio.run(fetch_multiple_urls_async([f"{settings.api_base_url}/products/1212"]))
+    print(results[0])

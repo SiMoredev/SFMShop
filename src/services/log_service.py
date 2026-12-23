@@ -1,11 +1,12 @@
-from datetime import datetime, timedelta
-import os
 import logging
-from dotenv import load_dotenv
+from datetime import datetime, timedelta
+from typing import Any
+
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-load_dotenv()
+from src.core.config import settings
+
 
 class LogService:
     """Записывает события приложения в файл и консоль."""
@@ -62,15 +63,15 @@ class LogService:
 log_service = LogService()
 logger = logging.getLogger(__name__)
 
-client = MongoClient(
-    host=os.getenv("MONGO_HOST", "localhost"),
-    port=int(os.getenv("MONGO_PORT", 27017)),
-    serverSelectionTimeoutMS=1000,  # ждать сервер не дольше 1 секунды
-    connectTimeoutMS=1000,
-    socketTimeoutMS=2000,
+client: MongoClient[dict[str, Any]] = MongoClient(
+    host=settings.mongo_host,
+    port=settings.mongo_port,
+    serverSelectionTimeoutMS=settings.mongo_connect_timeout_ms,
+    connectTimeoutMS=settings.mongo_connect_timeout_ms,
+    socketTimeoutMS=settings.mongo_socket_timeout_ms,
 )
 
-db = client["sfmshop_logs"]
+db = client[settings.mongo_db]
 logs_collection = db["logs"]
 
 

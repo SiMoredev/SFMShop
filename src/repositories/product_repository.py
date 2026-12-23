@@ -1,5 +1,6 @@
-from sqlalchemy import select, delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.database.models import Product
 from src.schemas.product import ProductCreate
 

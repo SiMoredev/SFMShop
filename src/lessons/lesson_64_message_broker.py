@@ -16,7 +16,7 @@ class MessageBroker:
     def consume(self, handlers):
         # Consumer: обработать все задачи, повторяя упавшие и отправляя
         # окончательно упавшие в dead-letter
-        task = self.queue.get()
+        self.queue.get()
 
 
 def main():

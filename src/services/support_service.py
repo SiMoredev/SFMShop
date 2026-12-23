@@ -72,7 +72,7 @@ sources — список id документов, подтверждающих �
 async def ask_json(client, system: str, payload: dict) -> tuple[str, int, int]:
     response = await client.chat.completions.create(
         model=settings.llm_model,
-        max_tokens=1000,
+        max_tokens=settings.llm_max_tokens,
         temperature=0,
         response_format={"type": "json_object"},  # просим модель вернуть именно JSON
         messages=[
@@ -82,7 +82,7 @@ async def ask_json(client, system: str, payload: dict) -> tuple[str, int, int]:
                 "content": json.dumps(payload, ensure_ascii=False),
             },
         ],
-        timeout=60.0,  # локальная модель при первом запуске грузится в память несколько секунд
+        timeout=settings.llm_timeout,
     )
     if not response.choices:
         raise ValueError("API не вернул ответ модели.")

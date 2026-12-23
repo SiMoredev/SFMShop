@@ -1,9 +1,10 @@
 # Файл src/services/product_service.py
+import asyncio
+from datetime import UTC, datetime
+
+from src.core.security import hash_password, verify_password
 from src.database.models import User
 from src.repositories.user_repository import UserRepository
-from src.core.security import hash_password, verify_password
-import asyncio
-from datetime import datetime, timezone
 from src.services.cache_service import CacheService
 
 
@@ -31,7 +32,7 @@ class UserService:
         return user if is_valid else None
 
     async def logout(self, payload: dict):
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         ttl = payload["exp"] - now          # сколько токену осталось жить
         if ttl > 0:
             await self.cache.add_to_blacklist(payload["jti"], ttl)

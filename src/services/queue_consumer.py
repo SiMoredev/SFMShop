@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import smtplib
 import ssl
 import time
@@ -13,25 +12,28 @@ from pika.spec import Basic, BasicProperties
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from src.core.config import settings
 from src.database.models import Order, OrderTaskResult, get_session
 from src.services.log_service import save_log
 from src.services.queue_producer import ORDER_QUEUE, ORDER_TASKS, rabbitmq_parameters
 
 
 def send_email(order: Order) -> dict:
-    smtp_host = os.environ["SMTP_HOST"]
-    sender = os.environ["SMTP_FROM"]
+    smtp_host = settings.smtp_host
+    sender = settings.smtp_from
     message = EmailMessage()
     message["From"] = sender
     message["To"] = order.user.email
     message["Subject"] = f"SFMShop — заказ №{order.id}"
     message["Message-ID"] = f"<sfmshop.order.{order.id}@{sender.rsplit('@', 1)[-1]}>"
     message.set_content(f"Заказ №{order.id} принят. Сумма: {order.total}.")
-    with smtplib.SMTP(smtp_host, int(os.getenv("SMTP_PORT", "1025")), timeout=5) as smtp:
-        if os.getenv("SMTP_STARTTLS") == "1":
+    with smtplib.SMTP(smtp_host, settings.smtp_port, timeout=settings.smtp_timeout) as smtp:
+        if settings.smtp_starttls:
             smtp.starttls(context=ssl.create_default_context())
-        if username := os.getenv("SMTP_USER"):
-            smtp.login(username, os.environ["SMTP_PASSWORD"])
+        if settings.smtp_user:
+            if not settings.smtp_password:
+                raise ValueError("Для SMTP_USER необходимо задать SMTP_PASSWORD")
+            smtp.login(settings.smtp_user, settings.smtp_password)
         smtp.send_message(message)
     return {"message_id": message["Message-ID"]}
 
@@ -67,7 +69,7 @@ class QueueConsumer:
     QUEUE = ORDER_QUEUE
     ERROR_QUEUE = "order_processing_errors"
 
-    def __init__(self, host: str | None = None, max_retries: int = 3, queue_name: str = ORDER_QUEUE):
+    def __init__(self, host: str | None = None, max_retries: int = settings.rabbitmq_max_attempts, queue_name: str = ORDER_QUEUE):
         if max_retries < 1:
             raise ValueError("Нужна хотя бы одна попытка обработки")
         self.host = host
@@ -139,6 +141,7 @@ class QueueConsumer:
             context.update(task=task, order_id=order_id)
             processed = self._handle_task(task, order_id)
         except Exception as error:
+            logging.getLogger(__name__).exception("Ошибка обработки задачи")
             target_queue = self.ERROR_QUEUE if attempt >= self.max_attempts else self.queue_name
             self._log("attempt_failed", **context, error=str(error), next_queue=target_queue)
             # Если публикация не подтверждена, доставка остаётся без ack.

@@ -116,3 +116,7 @@ services:
 volumes:
   shop_data:
   rabbitmq_data:
+
+networks:
+  default:
+    driver: bridge

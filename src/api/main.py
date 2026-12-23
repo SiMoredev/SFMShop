@@ -1,32 +1,38 @@
 # Файл src/api/main.py
-from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks
-from fastapi.responses import JSONResponse
-import uvicorn
-from src.core.config import settings
-from src.database.queries_orm import (
-    get_product_by_id,
-    update_product, add_product, delete_product,
-)
-from src.schemas.order import LegacyOrderCreate
-from src.core.exceptions import InsufficientStockError
-from src.dependencies import engine, get_order_service, get_user_repository
-from src.repositories.user_repository import UserRepository
-from src.services.order_service import OrderService
-from src.schemas.product import ProductCreate, ProductUpdate
-from src.api.models.metaclasses import ModelRegistryMeta
-from src.services.cache_service import CacheService
-from src.services.log_service import init_logs_indexes, log_service, save_log
+import logging
+import time
 import traceback
-from fastapi.concurrency import run_in_threadpool
 from contextlib import asynccontextmanager
+from typing import Annotated
+
 import asyncpg
 import httpx
+import uvicorn
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-import time
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from src.api.routes import orders, products, users, auth, support, background
+
 from src.api.limiter import limiter
+from src.api.models.metaclasses import ModelRegistryMeta
+from src.api.routes import auth, background, orders, products, support, users
+from src.core.config import settings
+from src.core.exceptions import InsufficientStockError
+from src.database.queries_orm import (
+    add_product,
+    delete_product,
+    get_product_by_id,
+    update_product,
+)
+from src.dependencies import engine, get_order_service, get_user_repository
+from src.repositories.user_repository import UserRepository
+from src.schemas.order import LegacyOrderCreate
+from src.schemas.product import ProductCreate, ProductUpdate
+from src.services.cache_service import CacheService
+from src.services.log_service import init_logs_indexes, log_service, save_log
+from src.services.order_service import OrderService
 
 db_pool: asyncpg.Pool | None = None
 http_client: httpx.AsyncClient | None = None
@@ -47,11 +53,11 @@ async def lifespan(app: FastAPI):
         host=settings.db_host,
         port=settings.db_port,
         database=settings.db_name,
-        min_size=10,
-        max_size=20,
-        command_timeout=10,
+        min_size=settings.db_pool_size,
+        max_size=settings.db_pool_max_size,
+        command_timeout=settings.db_command_timeout,
     )
-    http_client = httpx.AsyncClient(timeout=5.0)
+    http_client = httpx.AsyncClient(timeout=settings.http_timeout)
     try:
         yield
     finally:
@@ -92,6 +98,7 @@ async def log_requests(request: Request, call_next):
     try:
         response = await call_next(request)
     except Exception as error:
+        logging.getLogger(__name__).exception("Ошибка обработки запроса")
         response = await global_exception_handler(request, error)
 
     process_time = time.perf_counter() - start_time
@@ -108,7 +115,6 @@ async def log_requests(request: Request, call_next):
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    log_service.exception("Необработанная ошибка", method=request.method, path=request.url.path)
     try:
         await run_in_threadpool(save_log, {
             "type": "error",
@@ -120,7 +126,7 @@ async def global_exception_handler(request: Request, exc: Exception):
             "traceback": "".join(traceback.format_exception(exc)),
         })
     except Exception:
-        log_service.exception("Не удалось записать ошибку в MongoDB")
+        logging.getLogger(__name__).exception("Не удалось записать ошибку в MongoDB")
 
     return JSONResponse(
         status_code=500,
@@ -166,8 +172,8 @@ def delete_product_endpoint(product_id: int):
 @app.post("/orders", status_code=status.HTTP_201_CREATED)
 async def create_order_endpoint(
     request: LegacyOrderCreate,
-    service: OrderService = Depends(get_order_service),
-    users: UserRepository = Depends(get_user_repository),
+    service: Annotated[OrderService, Depends(get_order_service)],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
 ):
     if await users.get_by_id(request.user_id) is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")

@@ -1,8 +1,9 @@
+from src.core.exceptions import InsufficientFundsError
 from src.core.order_status import change_status
+from src.database.models import Order
 from src.repositories.order_repository import OrderRepository
 from src.repositories.user_repository import UserRepository
-from src.core.exceptions import InsufficientFundsError
-from src.database.models import Order
+
 
 class PaymentService:
 

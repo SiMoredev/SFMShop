@@ -34,10 +34,14 @@ report(measurements)
 
 
 # scripts/measure_api_performance.py
-import time
-import requests
 import socket
+import time
 from urllib.parse import urlparse
+
+import requests
+
+from src.core.config import settings
+
 
 def measure_api_performance(url):
     """Измерить производительность API endpoint"""
@@ -47,10 +51,10 @@ def measure_api_performance(url):
     try:
         hostname = urlparse(url).hostname  # отбрасывает порт: 'localhost:8000' -> 'localhost'
         start = time.time()
-        ip = socket.gethostbyname(hostname)
+        socket.gethostbyname(hostname)
         dns_time = time.time() - start
         results['dns'] = dns_time
-    except Exception as e:
+    except (OSError, ValueError, TypeError) as e:
         results['dns'] = f"Ошибка: {e}"
     
     # 2. Измерение времени запроса
@@ -63,14 +67,14 @@ def measure_api_performance(url):
         results['server'] = response.elapsed.total_seconds()
         results['status'] = response.status_code
         results['size'] = len(response.content)
-    except Exception as e:
+    except requests.RequestException as e:
         results['error'] = str(e)
     
     return results
 
 # Тест
 if __name__ == "__main__":
-    url = "http://localhost:8000/products"
+    url = f"{settings.api_base_url}/products"
     results = measure_api_performance(url)
     print("Результаты измерения производительности:")
     for key, value in results.items():

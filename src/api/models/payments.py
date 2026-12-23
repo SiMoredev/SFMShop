@@ -1,5 +1,7 @@
-from src.api.models.mixins import LoggableMixin, SerializableMixin
 from abc import ABC, abstractmethod
+
+from src.api.models.mixins import LoggableMixin, SerializableMixin
+
 
 class Payment(ABC):
 

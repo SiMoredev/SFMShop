@@ -1,10 +1,11 @@
 from celery import Celery
 
+from src.core.config import settings
 
 app = Celery(
     "sfmshop",
-    broker="redis://localhost:6379/0",
-    backend="redis://localhost:6379/1",
+    broker=settings.redis_url(settings.redis_db),
+    backend=settings.redis_url(settings.redis_backend_db),
     )
 
 app.conf.update(

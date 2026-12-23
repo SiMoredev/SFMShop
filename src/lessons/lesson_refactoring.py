@@ -1,5 +1,6 @@
-import time
 import functools
+import time
+
 
 def timer(repeat: int = 1):
     if repeat < 1:
@@ -75,6 +76,7 @@ def binary_search(sorted_lst, target):
 # check_time(1000, test_list_1[-1], test_list_1)
 # check_time(1000, "key_999999", test_dict)
 import random
+
 queries = [random.randint(0, 100_000) for _ in range(10_000)]
 
 users = [{"id": i, "name": f"user_{i}"} for i in range(100000)]
@@ -131,7 +133,7 @@ def two_sum(nums, target):
     return None
 
 def two_sum_fast(nums, target):
-    seen = dict()
+    seen = {}
     for i, x in enumerate(nums):
         need = target - x
         if need in seen:

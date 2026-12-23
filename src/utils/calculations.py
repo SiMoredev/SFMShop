@@ -2,6 +2,7 @@
 import time
 from collections import defaultdict
 
+
 class Product:
     def __init__(self, id, name, price):
         self.id = id
@@ -25,7 +26,7 @@ def calculate_total_orders(orders):
     return sum(order.total for order in orders)
     
 def sort_orders_by_date(orders):
-    sorted_orders = sorted(orders, key=lambda x: x.created_at)
+    return sorted(orders, key=lambda x: x.created_at)
 
 
 
@@ -70,6 +71,7 @@ def benchmark_search():
     result_dict = products_dict.get(product_id)
     time_dict = time.time() - start_time
 
+    assert result_list == result_dict
     speedup = time_list / time_dict if time_dict > 0 else 0
 
     print("=== Тест поиска товара ===")
@@ -96,7 +98,7 @@ def benchmark_sorting():
         items = items.copy()
         n = len(items)
         for i in range(n):
-            for j in range(0, n - i - 1):
+            for j in range(n - i - 1):
                 if items[j].created_at > items[j + 1].created_at:
                     items[j], items[j + 1] = items[j + 1], items[j]
         return items
@@ -110,6 +112,7 @@ def benchmark_sorting():
     sorted_fast = sort_orders_by_date(orders)
     time_fast = time.time() - start_time
 
+    assert sorted_manual == sorted_fast
     speedup = time_manual / time_fast if time_fast > 0 else 0
 
     print("=== Тест сортировки заказов ===")
@@ -154,6 +157,7 @@ def benchmark_optimizations():
     total_fast = calculate_total_orders(orders)
     time_fast = time.time() - start_time
 
+    assert total_slow == total_fast
     speedup = time_slow / time_fast if time_fast > 0 else 0
 
     print("=== Тест расчета суммы заказов ===")
