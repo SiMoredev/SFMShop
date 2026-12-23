@@ -1,8 +1,7 @@
 import json
 import logging
-import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pika
 from pika.adapters.blocking_connection import BlockingChannel, BlockingConnection
@@ -10,8 +9,8 @@ from pika.exceptions import AMQPError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.core.config import settings
 from src.database.models import Order, OutboxEvent, get_session
-
 
 logger = logging.getLogger(__name__)
 ORDER_QUEUE = "order_processing"
@@ -19,16 +18,16 @@ ORDER_TASKS = ("send_email", "update_stock", "generate_report")
 
 
 def rabbitmq_parameters(host: str | None = None) -> pika.ConnectionParameters | pika.URLParameters:
-    url = os.getenv("RABBITMQ_URL")
-    broker_host = host or os.getenv("RABBITMQ_HOST") or "localhost"
+    url = settings.rabbitmq_url
+    broker_host = host or settings.rabbitmq_host
     params = (
         pika.URLParameters(url)
         if url and host is None
-        else pika.ConnectionParameters(host=broker_host)
+        else pika.ConnectionParameters(host=broker_host, port=settings.rabbitmq_port)
     )
-    params.socket_timeout = 3
-    params.stack_timeout = 5
-    params.blocked_connection_timeout = 5
+    params.socket_timeout = settings.rabbitmq_socket_timeout
+    params.stack_timeout = settings.rabbitmq_stack_timeout
+    params.blocked_connection_timeout = settings.rabbitmq_blocked_timeout
     return params
 
 
@@ -133,7 +132,7 @@ def publish_pending_orders():
                         if order is None:
                             logger.warning("Заказ для события %s удалён", event.id)
                         if order is None or producer.send_order_tasks(order, event.id):
-                            event.published_at = datetime.now(timezone.utc)
+                            event.published_at = datetime.now(UTC)
                             published = True
 
                 if not published:

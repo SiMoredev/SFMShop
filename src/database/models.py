@@ -1,12 +1,27 @@
 
-from typing import Any
-from sqlalchemy import CheckConstraint, create_engine, String, Numeric, ForeignKey, DateTime, func
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
-from sqlalchemy.dialects.postgresql import JSONB
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-import os
-from dotenv import load_dotenv
+from typing import Any
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    create_engine,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
+
+from src.core.config import settings
 
 
 class Base(DeclarativeBase):
@@ -24,7 +39,7 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
-        default=lambda: datetime.now(timezone.utc), 
+        default=lambda: datetime.now(UTC),
         server_default=func.now()
         )
 
@@ -45,7 +60,7 @@ class Product(Base):
     stock: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
-        default=lambda: datetime.now(timezone.utc), 
+        default=lambda: datetime.now(UTC),
         server_default=func.now()
         )
 
@@ -65,7 +80,7 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
-        default=lambda: datetime.now(timezone.utc), 
+        default=lambda: datetime.now(UTC),
         server_default=func.now()
         )
 
@@ -104,7 +119,7 @@ class OutboxEvent(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         server_default=func.now()
         )
     published_at: Mapped[datetime | None] = mapped_column(
@@ -125,13 +140,7 @@ class OrderTaskResult(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-load_dotenv()
-
-engine = create_engine(
-    f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
-    f"{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
-    )
-
+engine = create_engine(settings.database_url)
 
 Sessionlocal = sessionmaker(bind=engine)
 

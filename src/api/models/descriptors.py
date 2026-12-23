@@ -1,5 +1,5 @@
-from typing import Generic, TypeVar, Any
 from decimal import Decimal
+from typing import Any, Generic, TypeVar
 
 T = TypeVar('T', int, float, Decimal)
 

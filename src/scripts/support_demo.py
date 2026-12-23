@@ -1,11 +1,11 @@
 # Файл src/scripts/support_demo.py
 import asyncio
+from dataclasses import dataclass
 
 from openai import AsyncOpenAI
 
 from src.core.config import settings
 from src.services.support_service import answer_support
-from dataclasses import dataclass
 
 
 @dataclass
@@ -29,7 +29,7 @@ async def main():
     async with AsyncOpenAI(
         api_key=settings.llm_api_key,
         base_url=settings.llm_base_url,
-        max_retries=0,
+        max_retries=settings.llm_max_retries,
     ) as client:
         for question in [
             "Сколько занимает доставка по городу?",

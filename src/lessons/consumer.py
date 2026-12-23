@@ -1,9 +1,12 @@
 import asyncio
 import json
+import logging
+
 import aio_pika
 import aio_pika.exceptions
 from aio_pika.abc import AbstractChannel, AbstractRobustConnection
-import logging
+
+from src.core.config import settings
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -20,7 +23,7 @@ class QueueConsumer:
     QUEUE = 'order_processing'
     ERROR_QUEUE = 'order_processing_errors'
 
-    def __init__(self, host: str = "localhost", max_retries: int = 3) -> None:
+    def __init__(self, host: str = settings.rabbitmq_host, max_retries: int = 3) -> None:
         self.host = host
         self.connection: AbstractRobustConnection | None = None
         self.channel: AbstractChannel | None = None
@@ -57,8 +60,8 @@ class QueueConsumer:
             await message.ack()
             logger.info(f"Задача {task} для заказа {order_id} обработана")
 
-        except Exception as error:
-            logger.error(f"Ошибка обработки задачи: {error}")
+        except Exception:
+            logger.exception("Ошибка обработки задачи")
 
             if retry_count < self.max_retries:
                 retry_count += 1

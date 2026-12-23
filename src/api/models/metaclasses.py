@@ -1,7 +1,9 @@
-# Файл src/models/metaclasses.py
+from typing import ClassVar
+
+
 class ModelRegistryMeta(type):
     """Метакласс, который автоматически регистрирует классы моделей в реестре"""
-    _registry: dict[str, type] = {}
+    _registry: ClassVar[dict[str, type]] = {}
 
     def __new__(cls, name, bases, attrs):
 

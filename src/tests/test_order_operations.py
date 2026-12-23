@@ -1,7 +1,13 @@
 from decimal import Decimal
 from unittest.mock import Mock
+
 import pytest
-from src.core.exceptions import InsufficientFundsError, InsufficientStockError, InvalidOrderError
+
+from src.core.exceptions import (
+    InsufficientFundsError,
+    InsufficientStockError,
+    InvalidOrderError,
+)
 from src.database.models import Order, OrderItems, Product, User
 from src.repositories.order_repository import OrderRepository
 from src.repositories.outbox_repository import OutboxRepository
@@ -93,9 +99,9 @@ async def test_other_user_cannot_process_or_cancel_order(service, order):
 @pytest.mark.parametrize(
     "status, balance, error",
     [
-        ("processing", Decimal("500"), None),
-        ("processing", Decimal("200"), InsufficientFundsError),
-        ("pending", Decimal("500"), InvalidOrderError),
+        ("processing", Decimal(500), None),
+        ("processing", Decimal(200), InsufficientFundsError),
+        ("pending", Decimal(500), InvalidOrderError),
     ],
 )
 async def test_pay_order(order, status, balance, error):
@@ -110,7 +116,7 @@ async def test_pay_order(order, status, balance, error):
     if error is None:
         await payment.pay_order(order.id, user_id=1)
         assert order.status == "paid"
-        assert user.balance == Decimal("200")
+        assert user.balance == Decimal(200)
     else:
         with pytest.raises(error):
             await payment.pay_order(order.id, user_id=1)

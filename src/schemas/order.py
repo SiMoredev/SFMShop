@@ -1,5 +1,6 @@
-from pydantic import AliasChoices, BaseModel, Field
 from decimal import Decimal
+
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class OrderCreate(BaseModel):

@@ -74,7 +74,7 @@ async def test_insufficient_stock():
     product_repo = FakeProductRepository(product)
     order_repo = FakeOrderRepository()
 
-    from src.services.order_service import OrderService, InsufficientStockError
+    from src.services.order_service import InsufficientStockError, OrderService
     service = OrderService(
         order_repo=Mock(spec=order_repo),
         product_repo=Mock(spec=product_repo),

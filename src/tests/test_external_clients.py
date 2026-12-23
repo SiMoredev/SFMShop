@@ -9,7 +9,6 @@ import requests
 
 @pytest.fixture
 def exchange(monkeypatch):
-    # The modules run demo calls at import. Stub the HTTP boundary first.
     response = Mock()
     response.json.return_value = {"rates": {"RUB": 90}}
     http = MagicMock()
@@ -24,7 +23,7 @@ def exchange(monkeypatch):
 
 
 def test_exchange_returns_rate_and_handles_missing_currency(exchange):
-    module, response, _, get = exchange
+    module, _, _, get = exchange
     client = module.ExchangeClient("https://example.test")
     assert client.get_exchange_rate("USD", "RUB") == 90
     get.assert_called_once_with("https://example.test/USD", timeout=5)
@@ -40,8 +39,9 @@ def test_exchange_retries_transient_errors(exchange, error, tries):
 
 
 @pytest.mark.anyio
-async def test_async_exchange_retries_and_reads_json(exchange):
+async def test_async_exchange_retries_and_reads_json(exchange, monkeypatch):
     module, response, http, _ = exchange
+    monkeypatch.setattr(module.asyncio, "sleep", AsyncMock())
     http.get.side_effect = [httpx.ReadTimeout("slow"), response, response]
     client = module.AsyncExchangeClient()
     assert await client.get_exchange_rate("USD", "RUB") == 90

@@ -5,13 +5,13 @@ Revises: 8a4f342edc2f
 Create Date: 2026-11-24 14:31:15.834178
 
 """
-import os
 from typing import Sequence, Union
 
 import bcrypt
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
+from src.core.config import settings
 
 # revision identifiers, used by Alembic.
 revision: str = '98ece53b506d'
@@ -24,7 +24,7 @@ def upgrade() -> None:
     """Upgrade schema."""
     # Общий стартовый пароль для всех существующих пользователей берём из .env,
     # чтобы не хранить его открытым текстом в коде миграции.
-    password = os.getenv("DEFAULT_USER_PASSWORD")
+    password = settings.default_user_password
     if not password:
         raise RuntimeError("Задайте DEFAULT_USER_PASSWORD в .env перед миграцией")
 

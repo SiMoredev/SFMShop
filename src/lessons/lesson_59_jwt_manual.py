@@ -1,8 +1,8 @@
 # Файл scripts/lesson_59_jwt_manual.py
-import hmac
-import hashlib
-import json
 import base64
+import hashlib
+import hmac
+import json
 
 SECRET_KEY = "sfmshop-secret"
 

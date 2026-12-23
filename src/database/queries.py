@@ -1,16 +1,18 @@
 # Файл src/database/queries.py
-from dotenv import load_dotenv
-import psycopg2
-from psycopg2.extensions import ISOLATION_LEVEL_REPEATABLE_READ, ISOLATION_LEVEL_SERIALIZABLE
-from psycopg2.errors import SerializationFailure
-from src.api.models.mixins import LoggableMixin
-from src.database.connection import connect_to_db
-import time
 import statistics
+import time
 from contextlib import contextmanager
+
+import psycopg2
+from psycopg2.errors import SerializationFailure
+from psycopg2.extensions import (
+    ISOLATION_LEVEL_REPEATABLE_READ,
+    ISOLATION_LEVEL_SERIALIZABLE,
+)
 from psycopg2.extras import RealDictCursor
 
-load_dotenv()
+from src.database.connection import connect_to_db
+
 
 def get_orders_with_products(conn, user_id):
     cursor = conn.cursor()
@@ -67,11 +69,10 @@ def get_top_products(conn, limit=5):
 
 def read_user_balance(user_id):
 
-    with connect_to_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT balance FROM users WHERE id = %s", (user_id,))
-            result = cur.fetchone()
-            return result[0] if result else 0
+    with connect_to_db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT balance FROM users WHERE id = %s", (user_id,))
+        result = cur.fetchone()
+        return result[0] if result else 0
 
 
 def calculate_total_revenue(start_date, end_date):
@@ -99,7 +100,7 @@ def calculate_total_revenue(start_date, end_date):
                     "count": count,
                     "average": float(total) / count if count > 0 else 0
                 }
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
             raise
 
@@ -128,10 +129,10 @@ def critical_financial_operation(amount, from_user_id, to_user_id):
                 cur.execute("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, to_user_id))
                 conn.commit()
                 return True
-        except psycopg2.Error as e:
+        except psycopg2.Error:
             conn.rollback()
             raise
-        except ValueError as e:
+        except ValueError:
             conn.rollback()
             raise
 
@@ -198,9 +199,9 @@ def create_order(connection, user_id, product_id, quantity, total):
             connection.commit()
             return order_id
 
-    except Exception as e:
+    except Exception:
         connection.rollback()
-        raise e
+        raise
 
 def find_products_by_price(cur, price):
     cur.execute("SELECT name, price FROM products WHERE price = %s", (price,))
@@ -247,25 +248,24 @@ def measure_index_performance(price, repeats=5):
 # До оптимизации
 def get_user_orders(user_id):
     """Получить заказы пользователя (медленно без индекса)"""
-    with connect_to_db() as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-            cursor.execute(
-                """
-                EXPLAIN ANALYZE
-                SELECT * FROM orders WHERE user_id = %s
-                """,
-                (user_id,)
-                )
-            plan = cursor.fetchall()
-            print("План запроса до индекса:")
-            for row in plan:
-                print(row['QUERY PLAN'])
+    with connect_to_db() as conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            """
+            EXPLAIN ANALYZE
+            SELECT * FROM orders WHERE user_id = %s
+            """,
+            (user_id,)
+            )
+        plan = cursor.fetchall()
+        print("План запроса до индекса:")
+        for row in plan:
+            print(row['QUERY PLAN'])
 
-            cursor.execute(
-                "SELECT * FROM orders WHERE user_id = %s",
-                (user_id,)
-                )
-            return cursor.fetchall()
+        cursor.execute(
+            "SELECT * FROM orders WHERE user_id = %s",
+            (user_id,)
+            )
+        return cursor.fetchall()
 
 # Создание индекса
 def create_indexes(connection):

@@ -3,11 +3,13 @@ from unittest.mock import MagicMock
 
 import psycopg2
 import pytest
+from pydantic import EmailStr, TypeAdapter
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from pydantic import TypeAdapter, EmailStr
 
-from src.database import connection as db, queries, queries_orm as orm
+from src.database import connection as db
+from src.database import queries
+from src.database import queries_orm as orm
 from src.database.models import Base, User
 
 
@@ -46,13 +48,13 @@ def test_raw_user_and_product_writes(sql_cursor):
     created = db.create_user(conn, "Anna", "anna@example.com")
     assert created is not None and "Anna" in created
     cursor.fetchone.return_value = (7,)
-    assert db.add_product(conn, "Bread", Decimal("10"), 2) == {"id": 7}
-    assert db.create_order(conn, 1, Decimal("10")) == cursor.rowcount
-    assert "7" in db.update_product_db(conn, 7, "Bread", Decimal("11"), 2)
+    assert db.add_product(conn, "Bread", Decimal(10), 2) == {"id": 7}
+    assert db.create_order(conn, 1, Decimal(10)) == cursor.rowcount
+    assert "7" in db.update_product_db(conn, 7, "Bread", Decimal(11), 2)
     assert db.delete_product_db(conn, 7) == cursor.rowcount
     cursor.execute.side_effect = psycopg2.errors.UniqueViolation
     assert db.create_user(conn, "Anna", "anna@example.com") is None
-    assert db.add_product(conn, "Bread", Decimal("10"), 2) is None
+    assert db.add_product(conn, "Bread", Decimal(10), 2) is None
     assert conn.rollback.call_count == 2
 
 
@@ -138,11 +140,11 @@ def orm_session(monkeypatch):
 
 
 def test_orm_product_crud(orm_session):
-    product = orm.add_product("Bread", Decimal("15"), 5)
+    product = orm.add_product("Bread", Decimal(15), 5)
     id_ = product["id"]
     stored = orm.get_product_by_id(id_)
     assert stored is not None and stored["stock"] == 5
-    orm.update_product(id_, "Toast", Decimal("17"), 4)
+    orm.update_product(id_, "Toast", Decimal(17), 4)
     assert orm.get_products_page() == [{"id": id_, "name": "Toast", "price": 17, "stock": 4}]
     assert orm.delete_product(id_) is True
     assert orm.delete_product(id_) is False
@@ -150,7 +152,7 @@ def test_orm_product_crud(orm_session):
 
 
 def test_orm_order_lifecycle_and_reads(orm_session):
-    id_ = orm.add_product("Bread", Decimal("15"), 5)["id"]
+    id_ = orm.add_product("Bread", Decimal(15), 5)["id"]
     order_id = orm.create_order(1, id_, 2)
     order = orm.get_order(order_id)
     product = orm.get_product_by_id(id_)
@@ -178,7 +180,7 @@ def test_orm_order_lifecycle_and_reads(orm_session):
     (1, 1, 5, "Недостаточно средств"),
 ])
 def test_orm_order_rejects_invalid_input(orm_session, user_id, product_id, quantity, message):
-    orm.add_product("Bread", Decimal("30"), 5)
+    orm.add_product("Bread", Decimal(30), 5)
     with pytest.raises(ValueError, match=message):
         orm.create_order(user_id, product_id, quantity)
     stored = orm.get_product_by_id(1)
@@ -193,7 +195,7 @@ def test_orm_write_failures_rollback(monkeypatch):
     with pytest.raises(RuntimeError, match="write failed"):
         orm.create_user("Anna", email)
     with pytest.raises(RuntimeError, match="write failed"):
-        orm.add_product("Bread", Decimal("10"))
+        orm.add_product("Bread", Decimal(10))
     with pytest.raises(RuntimeError, match="write failed"):
-        orm.update_product(1, "Bread", Decimal("10"), 2)
+        orm.update_product(1, "Bread", Decimal(10), 2)
     assert session.rollback.call_count == session.close.call_count == 3

@@ -1,9 +1,10 @@
+from decimal import Decimal
+
+from src.api.models.delivery_strategy import StandardDelivery
 from src.api.models.order_factory import OrderFactory
 from src.api.models.payments import CardPayment
-from src.api.models.delivery_strategy import StandardDelivery
 from src.api.models.product import Product
 from src.api.models.user import User
-from decimal import Decimal
 
 
 def process_advanced_order_system():
@@ -11,8 +12,8 @@ def process_advanced_order_system():
 
     # 5. Дескрипторы для валидации
     products = [
-        Product("Ноутбук", Decimal("100000"), 10),
-        Product("Клавиатура", Decimal("5000"), 10)  # Автоматическая валидация
+        Product("Ноутбук", Decimal(100000), 10),
+        Product("Клавиатура", Decimal(5000), 10)  # Автоматическая валидация
     ]
     user = User("Sergey", "example@yandex.ru")
     

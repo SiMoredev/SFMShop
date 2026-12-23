@@ -10,7 +10,11 @@ from limits.storage import MemoryStorage
 from limits.strategies import FixedWindowRateLimiter
 
 from src.api import main
-from src.core.exceptions import InsufficientFundsError, InsufficientStockError, NotUniqueEmailError
+from src.core.exceptions import (
+    InsufficientFundsError,
+    InsufficientStockError,
+    NotUniqueEmailError,
+)
 from src.database.models import Order, OrderItems, User
 from src.dependencies import (
     get_cache_service,
@@ -23,6 +27,7 @@ from src.dependencies import (
     get_user_service,
 )
 from src.repositories.order_repository import OrderRepository
+from src.repositories.product_repository import ProductRepository
 from src.repositories.user_repository import UserRepository
 from src.services.cache_service import CacheService
 from src.services.order_service import OrderService
@@ -103,7 +108,7 @@ def test_create_product(add_product, save_log, client):
     response = client.post("/products", json={"name": "Bread", "price": 150, "stock": 10})
     assert response.status_code == 201
     assert response.json() == {"id": 7}
-    add_product.assert_called_once_with("Bread", Decimal("150"), 10)
+    add_product.assert_called_once_with("Bread", Decimal(150), 10)
     save_log.assert_called_once_with({
         "type": "event",
         "event": "product_created",
@@ -137,7 +142,7 @@ def test_update_and_delete_product(client, monkeypatch):
     payload = {"name": "Bread", "price": 150, "stock": 10}
 
     assert client.put("/products/2", json=payload).status_code == 200
-    update.assert_called_once_with(2, "Bread", Decimal("150"), 10)
+    update.assert_called_once_with(2, "Bread", Decimal(150), 10)
     assert client.put("/products/99", json=payload).status_code == 404
     assert client.delete("/products/2").status_code == 200
     assert client.delete("/products/2").status_code == 404
@@ -315,3 +320,48 @@ def test_get_user_returns_429_after_ten_requests(client, user_service, monkeypat
     assert response.status_code == 429
     assert response.headers["X-RateLimit-Remaining"] == "0"
     assert user_service.user_repo.get_by_id.await_count == 10
+
+
+@patch.object(ProductRepository, "get_list", return_value=[])
+def test_empty_catalog_is_cached(get_list, client, cache):
+    cache.get_products_page.return_value = None
+    response = client.get("/api/v1/products/?skip=4&limit=2")
+    assert response.status_code == 200
+    assert response.json() == []
+    get_list.assert_awaited_once_with(skip=4, limit=2)
+    cache.set_products.assert_awaited_once_with([], limit=2, offset=4)
+
+
+@patch.object(ProductRepository, "get_by_id", return_value=None)
+@patch.object(OrderRepository, "create")
+def test_missing_product_prevents_order_creation(create, get_by_id, client, user_service):
+    response = client.post("/orders", json={"user_id": 1, "product_id": 404, "quantity": 1})
+    assert response.status_code == 404
+    get_by_id.assert_awaited_once_with(404, for_update=True)
+    create.assert_not_awaited()
+
+
+def test_support_keeps_authenticated_owner(client, auth_headers, llm_client, order):
+    repo = Mock(spec=OrderRepository)
+    repo.get_by_id.return_value = order
+    main.app.dependency_overrides[get_order_repository] = lambda: repo
+    create = llm_client.chat.completions.create
+    plan = {"action": "order", "order_id": 42}
+    create.side_effect = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(
+                finish_reason="stop", message=SimpleNamespace(content=json.dumps(data))
+            )],
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=3),
+        )
+        for data in ({**plan, "user_id": 99}, plan)
+    ]
+    path = "/api/v1/support/"
+    payload = {"question": "Статус заказа 42?"}
+    rejected = client.post(path, headers=auth_headers, json=payload)
+    assert rejected.status_code == 200
+    assert rejected.json()["handoff"] is True
+    repo.get_by_id.assert_not_awaited()
+    accepted = client.post(path, headers=auth_headers, json=payload)
+    assert accepted.json()["answer"] == "Статус заказа: pending."
+    repo.get_by_id.assert_awaited_once_with(42)

@@ -1,14 +1,14 @@
-from src.api.models.mixins import LoggableMixin
-from typing import Optional
+from decimal import Decimal
+
 from src.api.models.metaclasses import ModelRegistryMeta
+from src.api.models.mixins import LoggableMixin
 from src.api.models.product import Product
 from src.api.models.user import User
-from decimal import Decimal
 
 
 class Order(LoggableMixin, metaclass=ModelRegistryMeta):
 
-    def __init__(self, user: User, *products: Product, order_id: Optional[int] = None):
+    def __init__(self, user: User, *products: Product, order_id: int | None = None):
         self.user = user
         self.products = list(products)
         self.order_id = order_id
@@ -63,7 +63,7 @@ class OrderCalculator:
 
     @staticmethod
     def calculate_total(order: Order) -> Decimal:
-        total = Decimal("0")
+        total = Decimal(0)
         for product in order.products:
             total = total + product.get_total_price
         return total
@@ -72,7 +72,7 @@ class OrderCalculator:
     def calculate_discount(order: Order, discount_percent: float) -> Decimal:
         """Рассчитать стоимость со скидкой"""
         total = OrderCalculator.calculate_total(order)
-        return total * (Decimal("1") - Decimal(str(discount_percent)) / Decimal("100"))
+        return total * (Decimal(1) - Decimal(str(discount_percent)) / Decimal(100))
 
 
 class OrderValidator:
@@ -94,12 +94,12 @@ class OrderValidator:
 def main():
 
     product1 = [
-        Product("Ноутбук", Decimal("100000"), 10),
-        Product("Мышь", Decimal("500"), 5)
+        Product("Ноутбук", Decimal(100000), 10),
+        Product("Мышь", Decimal(500), 5)
     ]
 
-    product2 = Product("Клавиатура", Decimal("2000"), 5)
-    product3 = Product("Монитор", Decimal("10000"), 2)
+    product2 = Product("Клавиатура", Decimal(2000), 5)
+    product3 = Product("Монитор", Decimal(10000), 2)
     user = User("Sergey", "example@yandex.ru")
 
     order1 = Order(user, *product1, order_id=2)
@@ -111,7 +111,7 @@ def main():
     order3 = order1 + order2  # Объединение заказов
     order3.add_product(product3)
     print(order3)
-    sorted_orders = sorted([order2, order1])  # Сортировка через __lt__
+    print(sorted([order2, order1]))  # Сортировка через __lt__
 
 if __name__ == "__main__":
     main()

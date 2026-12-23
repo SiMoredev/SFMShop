@@ -1,17 +1,20 @@
-import requests
-from typing import Optional, List
-from requests.exceptions import RequestException, Timeout
 import time
+
+import requests
+from requests.exceptions import RequestException, Timeout
+
+from src.core.config import settings
+
 
 class MultiExchangeClient:
     """Клиент для работы с несколькими API курсов валют"""
     
-    def __init__(self, api_urls: List[str]):
+    def __init__(self, api_urls: list[str]):
         self.api_urls = api_urls
-        self.timeout = 5
-        self.max_attempts = 2
+        self.timeout = settings.http_timeout
+        self.max_attempts = settings.exchange_fallback_attempts
 
-    def get_exchange_rate(self, base: str, target: str) -> Optional[float]:
+    def get_exchange_rate(self, base: str, target: str) -> float | None:
 
         for api_url in self.api_urls:
             print(f"Попытка получить курс из {api_url}")
@@ -32,7 +35,7 @@ class MultiExchangeClient:
                         print(f"Валюта {target} не найдена в {api_url}")
                         break
 
-                except (Timeout, ConnectionError) as e:
+                except (Timeout, ConnectionError):
                     if attempt < self.max_attempts - 1:
                         delay = 2 ** attempt
                         print(f"Ошибка {api_url}, повтор через {delay} сек...")
@@ -47,11 +50,7 @@ class MultiExchangeClient:
         print("Все API недоступны")
         return None
 
-    # Использование:
-client = MultiExchangeClient([
-    "https://api.exchangerate-api.com/v4/latest",
-    "https://api.currencyapi.com/v3/latest",
-    "https://api.fixer.io/latest"
-])
 
-rate = client.get_exchange_rate("USD", "RUB")
+if __name__ == "__main__":
+    client = MultiExchangeClient([settings.exchange_base_url, *settings.exchange_fallback_urls])
+    rate = client.get_exchange_rate("USD", "RUB")

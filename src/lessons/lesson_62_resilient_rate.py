@@ -1,10 +1,8 @@
 # Файл scripts/lesson_62_resilient_rate.py
-from typing import Optional
 
 
 class ApiUnavailableError(Exception):
     """Имитация ошибки недоступности внешнего API."""
-    pass
 
 
 class FakeRatesApi:
@@ -29,7 +27,7 @@ class ResilientRateClient:
         self.api = api
         self.max_retries = max_retries
 
-    def get_rate(self, base: str, target: str) -> Optional[float]:
+    def get_rate(self, base: str, target: str) -> float | None:
         for attempt in range(self.max_retries):
             try:
                 rate = self.api.fetch_rate(base=base, target=target)
@@ -44,7 +42,7 @@ class ResilientRateClient:
                     return None
         return None
 
-    def convert(self, price: float, base: str, target: str) -> Optional[float]:
+    def convert(self, price: float, base: str, target: str) -> float | None:
         rate = self.get_rate(base=base, target=target)
         if rate is None:
             return None

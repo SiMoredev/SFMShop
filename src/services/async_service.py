@@ -1,41 +1,31 @@
 # Файл src/services/async_service.py
 import asyncio
+import time
+
 import aiohttp
-import time
-import asyncio
-import time
-from src.core.exceptions import InsufficientFundsError
-from src.database.models import Order
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-import os
-from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import selectinload
+
+from src.core.config import settings
+from src.database.models import Order
 from src.database.queries_orm import process_order as process_order_orm
 from src.services.exchange_client import AsyncExchangeClient
 
+engine = create_async_engine(settings.async_database_url)
 
-load_dotenv()
-
-
-engine = create_async_engine(
-    f"postgresql+asyncpg://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
-    f"{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
-    )
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 rate = AsyncExchangeClient()
 
 async def fetch_url_async(url: str):
     """Асинхронный запрос к URL"""
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as response:
-                if response.status == 200:
-                    return await response.json()
-                else:
-                    return None
-    except Exception as e:
+        async with aiohttp.ClientSession() as session, session.get(url) as response:
+            if response.status == 200:
+                return await response.json()
+            else:
+                return None
+    except (aiohttp.ClientError, TimeoutError, ValueError) as e:
         print(f"Ошибка при запросе к {url}: {e}")
         return None
 
@@ -80,30 +70,29 @@ async def compare_parallel_and_sequential(urls: list):
 """Учебная функция, не для прода"""
 async def process_order(order_id: int):
     """Получить заказ, проверить и перевести в статус processing"""
-    async with AsyncSessionLocal() as session:
-        async with session.begin():
-            # 1. Получение заказа
-            stmt = (
-                select(Order)
-                .options(selectinload(Order.order_items), selectinload(Order.user))
-                .where(Order.id == order_id)
-                .with_for_update()
-            )
-            order = (await session.execute(stmt)).scalar_one_or_none()
+    async with AsyncSessionLocal() as session, session.begin():
+        # 1. Получение заказа
+        stmt = (
+            select(Order)
+            .options(selectinload(Order.order_items), selectinload(Order.user))
+            .where(Order.id == order_id)
+            .with_for_update()
+        )
+        order = (await session.execute(stmt)).scalar_one_or_none()
 
-            # 2. Валидация
-            if order is None:
-                raise ValueError(f"Заказ {order_id}: не найден")
-            if order.status != "pending":
-                raise ValueError(f"Заказ {order_id}: уже в статусе {order.status}")
-            if not order.order_items:
-                raise ValueError(f"Заказ {order_id}: нет позиций")
+        # 2. Валидация
+        if order is None:
+            raise ValueError(f"Заказ {order_id}: не найден")
+        if order.status != "pending":
+            raise ValueError(f"Заказ {order_id}: уже в статусе {order.status}")
+        if not order.order_items:
+            raise ValueError(f"Заказ {order_id}: нет позиций")
 
-            items_total = sum(item.price * item.quantity for item in order.order_items)
-            if items_total != order.total:
-                order.status = "error"
-                raise ValueError(f"Заказ {order_id}: сумма не совпадает ({order.total} != {items_total})")
-            """Кусок кода - демонстрация использования внешнего сервиса"""
+        items_total = sum(item.price * item.quantity for item in order.order_items)
+        if items_total != order.total:
+            order.status = "error"
+            raise ValueError(f"Заказ {order_id}: сумма не совпадает ({order.total} != {items_total})")
+        """Кусок кода - демонстрация использования внешнего сервиса"""
             # if order.currency == "USD":
             #     rub = asyncio.run(rate.get_exchange_rate("USD", "RUB"))
             #     if rub is None:
@@ -126,23 +115,21 @@ async def process_orders_async(order_ids: list):
 
 
 async def reset_statuses(order_ids):
-    async with AsyncSessionLocal() as session:
-        async with session.begin():
-            await session.execute(
-                update(Order).where(Order.id.in_(order_ids)).values(status="pending")
-            )
+    async with AsyncSessionLocal() as session, session.begin():
+        await session.execute(
+            update(Order).where(Order.id.in_(order_ids)).values(status="pending")
+        )
 
 
 async def fetch_order_details_async(order_id: int):
     """Получить дополнительные данные о заказе из внешнего API"""
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(f"http://127.0.0.1:8000/orders/{order_id}") as response:
-                if response.status == 200:
-                    return await response.json()
-                else:
-                    return None
-    except Exception as e:
+        async with aiohttp.ClientSession() as session, session.get(f"{settings.api_base_url}/orders/{order_id}") as response:
+            if response.status == 200:
+                return await response.json()
+            else:
+                return None
+    except (aiohttp.ClientError, TimeoutError, ValueError) as e:
         print(f"Ошибка при запросе данных для заказа {order_id}: {e}")
         return None
 
@@ -154,7 +141,7 @@ async def main():
     await reset_statuses(order_ids) 
     # Асинхронная обработка
     start = time.perf_counter()
-    results = await process_orders_async(order_ids)
+    await process_orders_async(order_ids)
     end = time.perf_counter()
     print(f"Асинхронная обработка: {end - start} секунд")
     

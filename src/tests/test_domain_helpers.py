@@ -8,7 +8,12 @@ from src.api.models.delivery_strategy import ExpressDelivery, StandardDelivery
 from src.api.models.order import Order, OrderCalculator, OrderValidator
 from src.api.models.order_factory import OrderFactory
 from src.api.models.payments import CardPayment
-from src.api.models.product import DiscountStrategy, FixedDiscount, PersentDiscount, Product
+from src.api.models.product import (
+    DiscountStrategy,
+    FixedDiscount,
+    PersentDiscount,
+    Product,
+)
 from src.api.models.user import User
 from src.utils import calculations
 
@@ -37,23 +42,23 @@ def test_benchmarks_report_all_three_comparisons(monkeypatch, capsys):
 
 def test_products_prices_discounts_and_comparison():
     bread = Product.from_dict({"name": "Bread", "price": "30", "stock": 2})
-    toast = Product("Toast", Decimal("35"), 1)
-    assert bread == Product("Bread", Decimal("30"), 1)
+    toast = Product("Toast", Decimal(35), 1)
+    assert bread == Product("Bread", Decimal(30), 1)
     assert sorted([toast, bread]) == [bread, toast]
-    assert bread.get_total_price == bread.get_total_price == Decimal("60")
+    assert bread.get_total_price == bread.get_total_price == Decimal(60)
     # Реализация поддерживает None для цены без скидки.
-    assert bread.calculate_price(cast(DiscountStrategy, None)) == Decimal("30")
-    assert bread.calculate_price(FixedDiscount(Decimal("40"))) == 0
-    assert bread.calculate_price(PersentDiscount(Decimal("20"))) == 24
+    assert bread.calculate_price(cast(DiscountStrategy, None)) == Decimal(30)
+    assert bread.calculate_price(FixedDiscount(Decimal(40))) == 0
+    assert bread.calculate_price(PersentDiscount(Decimal(20))) == 24
     with pytest.raises(ValueError):
-        bread.price = Decimal("-1")
+        bread.price = Decimal(-1)
 
 
 def test_order_basket_and_factory():
     user = Mock(spec=User, name="customer")
     user.name = "Anna"
-    bread = Product("Bread", Decimal("30"), 2)
-    toast = Product("Toast", Decimal("35"), 1)
+    bread = Product("Bread", Decimal(30), 2)
+    toast = Product("Toast", Decimal(35), 1)
     order = OrderFactory.create_order(user, bread, order_id=7)
     assert OrderValidator.validate(order)
     assert bread in order and "Bread" in order
@@ -63,7 +68,7 @@ def test_order_basket_and_factory():
     assert len(order) == 2 and order.calculate_total() == 95
     assert OrderCalculator.calculate_discount(order, 10) == Decimal("85.50")
     assert len(order + Order(user, toast)) == 3
-    assert sorted([Order(user, order_id=9), order])[0] is order
+    assert min(Order(user, order_id=9), order) is order
     with pytest.raises(ValueError, match="совпадать"):
         _ = order + Order(Mock(spec=User), toast)
 

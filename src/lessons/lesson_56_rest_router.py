@@ -6,8 +6,10 @@ class ProductAPI:
         self._products = {}
         self._next_id = 1
 
-    def handle(self, method, path, body={}):
+    def handle(self, method, path, body=None):
         """Вернуть (status_code, payload) для запроса (method, path)."""
+        if body is None:
+            body = {}
         parts = [p for p in path.strip("/").split("/") if p]
 
         # Коллекция: /products

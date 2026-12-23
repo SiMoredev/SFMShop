@@ -1,46 +1,36 @@
 # Файл src/database/connection.py
 from contextlib import contextmanager
-import psycopg2
-import os
-from dotenv import load_dotenv
-from src.core.exceptions import ValidationEmailError
 from decimal import Decimal
+
+import psycopg2
 import redis
 
-
-load_dotenv()
+from src.core.config import settings
+from src.core.exceptions import ValidationEmailError
 
 DB_CONFIG = {
-    "host": os.getenv("DB_HOST", "localhost"),
-    "port": int(os.getenv("DB_PORT", 5432)),
-    "database": os.getenv("DB_NAME", "sfmshop"),
-    "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD"),
+    "host": settings.db_host,
+    "port": settings.db_port,
+    "database": settings.db_name,
+    "user": settings.db_user,
+    "password": settings.db_password,
 }
-
 PRIMARY_DB = {
-    "host": os.getenv("DB_PRIMARY_HOST", "localhost"),
-    "port": os.getenv("DB_PRIMARY_PORT", 5432),
-    "database": os.getenv("DB_NAME", "sfmshop"),
-    "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD")
+    **DB_CONFIG,
+    "host": settings.db_primary_host or settings.db_host,
+    "port": settings.db_primary_port or settings.db_port,
 }
-
 REPLICA_DB = {
-    "host": os.getenv("DB_REPLICA_HOST", "localhost"),
-    "port": os.getenv("DB_REPLICA_PORT", 5433),
-    "database": os.getenv("DB_NAME", "sfmshop"),
-    "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD")
+    **DB_CONFIG,
+    "host": settings.db_replica_host or settings.db_host,
+    "port": settings.db_replica_port,
 }
 
-# Подключение к Redis
 redis_client = redis.Redis(
-    host='localhost',
-    port=6379,
-    db=0,
-    decode_responses=True # Автоматическое декодирование строк
-    )
+    host=settings.redis_host, port=settings.redis_port, db=settings.redis_db,
+    decode_responses=True,
+)
+
 
 def connect_to_db(explain_slower_than_ms=None):
     """Подключение к базе данных PostgreSQL"""
@@ -67,7 +57,7 @@ def get_connection(read_only=False):
         yield conn
         if not read_only:
             conn.commit()
-    except Exception as e:
+    except Exception:
         if not read_only:
             conn.rollback()
         raise
@@ -76,11 +66,10 @@ def get_connection(read_only=False):
 
 def test_connection():
     """Проверить подключение к базе данных"""
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT version();")
-            version = cur.fetchone()
-            print(f"Подключение успешно! Версия PostgreSQL: {version[0]}")
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT version();")
+        version = cur.fetchone()
+        print(f"Подключение успешно! Версия PostgreSQL: {version[0]}")
 
 def create_user(conn, name: str, email: str):
     if "@" not in email or "." not in email:

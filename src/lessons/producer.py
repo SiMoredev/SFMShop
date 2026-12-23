@@ -1,15 +1,18 @@
 import json
 from typing import Any
+
 import aio_pika
 import aio_pika.exceptions
 from aio_pika.abc import AbstractChannel, AbstractRobustConnection
 
- 
+from src.core.config import settings
+
+
 class QueueProducer:
 
     QUEUE = 'order_processing'
 
-    def __init__(self, host: str = 'localhost') -> None:
+    def __init__(self, host: str = settings.rabbitmq_host) -> None:
         self.host = host
         self.connection: AbstractRobustConnection | None = None
         self.channel: AbstractChannel | None = None

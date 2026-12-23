@@ -1,14 +1,10 @@
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
 from alembic import context
-from src.database.models import Base
-import os
-from dotenv import load_dotenv
+from sqlalchemy import engine_from_config, pool
 
-load_dotenv()
+from src.core.config import settings
+from src.database.models import Base
 
 target_metadata = Base.metadata
 
@@ -16,15 +12,9 @@ target_metadata = Base.metadata
 # access to the values within the .ini file in use.
 config = context.config
 
-# Устанавливаем URL, если он задан в переменной окружения
-db_url = (
-    f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@"
-    f"{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
-)
-
-if db_url:
-    config.set_main_option("sqlalchemy.url", db_url)
-    
+# ConfigParser требует экранирования процентов в URL.
+db_url = settings.database_url.render_as_string(hide_password=False)
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

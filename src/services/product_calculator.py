@@ -1,5 +1,7 @@
-from src.api.models.product import Product, DiscountStrategy
 from decimal import Decimal
+
+from src.api.models.product import DiscountStrategy, Product
+
 
 class ProductCalculator:
     """Класс для расчета товаров"""

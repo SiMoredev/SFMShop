@@ -3,7 +3,6 @@ import time
 
 from fastapi import APIRouter, BackgroundTasks
 
-
 router = APIRouter(tags=["background"])
 
 
@@ -14,6 +13,6 @@ def send_confirmation_email(order_id: int, email: str):
 
 @router.post("/orders/{order_id}/confirm")
 async def confirm_order(order_id: int, background_tasks: BackgroundTasks):
-    email = str("trtre")
+    email = "trtre"
     background_tasks.add_task(send_confirmation_email, order_id, email)
     return True

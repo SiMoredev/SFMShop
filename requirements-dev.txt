@@ -1,2 +1,12 @@
 -r requirements.txt
+
+# Тесты и покрытие
 pytest==9.2.0
+pytest-cov==7.1.0
+anyio==4.14.2
+limits==5.8.0
+
+# Статические проверки
+ruff==0.17.8
+mypy==2.3.1
+types-psycopg2==2.9.21.20260724

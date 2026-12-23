@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock
 
@@ -61,7 +61,7 @@ async def test_product_service_reads_cache_and_populates_on_miss():
     repo = Mock(spec=ProductRepository)
     cache = Mock(spec=CacheService)
     service = ProductService(repo, cache)
-    product = Product(id=2, name="Bread", price=Decimal("10"), stock=4)
+    product = Product(id=2, name="Bread", price=Decimal(10), stock=4)
     cached = {"id": 8}
     cache.get_product_by_id.side_effect = [cached, None, None]
     repo.get_by_id.side_effect = [product, None]
@@ -85,7 +85,7 @@ async def test_product_service_reads_cache_and_populates_on_miss():
 async def test_product_service_delegates_mutations_and_search():
     repo = Mock(spec=ProductRepository)
     service = ProductService(repo, Mock(spec=CacheService))
-    product = ProductCreate(name="Bread", price=Decimal("10"), stock=4)
+    product = ProductCreate(name="Bread", price=Decimal(10), stock=4)
     await service.add_product(product)
     repo.create.assert_awaited_once_with(product)
     await service.delete_product(2)
@@ -111,7 +111,7 @@ async def test_user_service_creates_authenticates_and_revokes(monkeypatch):
     assert await service.authenticate(user.email, "wrong") is None
     assert await service.authenticate(user.email, "wrong") is None
 
-    timestamp = int(datetime.now(timezone.utc).timestamp())
+    timestamp = int(datetime.now(UTC).timestamp())
     await service.logout({"exp": timestamp - 1, "jti": "expired"})
     cache.add_to_blacklist.assert_not_awaited()
     await service.logout({"exp": timestamp + 120, "jti": "active"})

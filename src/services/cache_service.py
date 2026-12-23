@@ -1,21 +1,22 @@
 import asyncio
-import json
-import os
-from redis.exceptions import RedisError
-import redis.asyncio as redis
-import logging
 import functools
+import json
+import logging
+
+import redis.asyncio as redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
 
+from src.core.config import settings
 
 redis_client = redis.Redis(
-    host=os.getenv("REDIS_HOST", "localhost"),
-    port=6379,
-    db=0,
+    host=settings.redis_host,
+    port=settings.redis_port,
+    db=settings.redis_db,
     decode_responses=True,
-    socket_connect_timeout=0.5,
-    socket_timeout=0.5,
+    socket_connect_timeout=settings.redis_timeout,
+    socket_timeout=settings.redis_timeout,
     retry=Retry(NoBackoff(), 0)
     )
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class CacheService:
 
     # --- товары ---
     @safe_cache
-    async def set_product(self, product_id: int, product: dict, ttl: int = 3600) -> None:
+    async def set_product(self, product_id: int, product: dict, ttl: int = settings.cache_ttl) -> None:
         await self.redis_client.set(self._product_key(product_id), json.dumps(product), ex=ttl)
 
     @safe_cache
@@ -57,7 +58,7 @@ class CacheService:
         return json.loads(cached) if cached is not None else None
 
     @safe_cache
-    async def set_products(self, products: list, limit: int, offset: int, ttl: int = 3600) -> None:
+    async def set_products(self, products: list, limit: int, offset: int, ttl: int = settings.cache_ttl) -> None:
         await self.redis_client.set(self._page_key(limit, offset), json.dumps(products), ex=ttl)
 
     @safe_cache
