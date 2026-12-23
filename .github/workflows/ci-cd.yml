@@ -2,58 +2,107 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  quality:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - run: python -m pip install -r requirements-dev.txt ruff mypy
+      - run: ruff check src/
+      - if: ${{ !cancelled() }}
+        run: mypy src/ --ignore-missing-imports
 
-      - name: Install dependencies
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_USER: test
+      DB_PASSWORD: test
+      DB_NAME: test
+      RUN_POSTGRES_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements-dev.txt pytest-cov
+      - name: Initialize PostgreSQL and apply migrations
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt pytest-cov
-
-      - name: Lint with ruff
-        continue-on-error: true
-        run: |
-          pip install ruff
-          ruff check src/
-
-      - name: Type check with mypy
-        continue-on-error: true
-        run: |
-          pip install mypy
-          mypy src/ --ignore-missing-imports
-
-      - name: Run tests
-        run: |
-          python -m pytest -q src/tests --cov=src --cov-report=html
-
-      - name: Save coverage report
-        uses: actions/upload-artifact@v4
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f src/scripts/db.sql
+          DEFAULT_USER_PASSWORD="$(openssl rand -hex 16)" python -m alembic upgrade head
+      - run: python -m pytest -q src/tests --cov=src --cov-report=html
+      - uses: actions/upload-artifact@v4
         with:
           name: coverage-html
           path: htmlcov/
 
   deploy:
-    needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_LOCAL == 'true'
-    runs-on: [self-hosted, macOS, sfmshop-local]
+    needs: [quality, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: write
     concurrency:
-      group: sfmshop-docker-desktop
+      group: sfmshop-production
       cancel-in-progress: false
-
     steps:
       - uses: actions/checkout@v4
-      - name: Deploy to Docker Desktop
-        run: bash scripts/deploy_local_k8s.sh
+      - name: Configure Kubernetes
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          : "${KUBE_CONFIG:?Set KUBE_CONFIG in the production environment}"
+          umask 077
+          printf '%s' "$KUBE_CONFIG" > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+      - name: Build and publish image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$image" .
+          docker push "$image"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Migrate and deploy to Kubernetes
+        run: |
+          set -o pipefail
+          k() { kubectl -n sfmshop "$@"; }
+          k rollout status deployment/sfmshop-postgres --timeout=120s
+          job=$(sed "s|image: sfmshop:latest|image: $IMAGE|" k8s/migrate.yaml | k create -f - -o name)
+          k wait --for=condition=complete "$job" --timeout=180s
+          k apply -f k8s/service.yaml -f k8s/rabbitmq.yaml
+          for manifest in k8s/deployment.yaml k8s/workers.yaml; do
+            sed "s|image: sfmshop:latest|image: $IMAGE|" "$manifest" | k apply -f -
+          done
+          k apply -f k8s/hpa.yaml
+          for app in sfmshop-deployment sfmshop-producer sfmshop-consumer; do
+            k rollout status "deployment/$app" --timeout=180s
+          done

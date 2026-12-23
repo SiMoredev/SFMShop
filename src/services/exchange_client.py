@@ -52,6 +52,8 @@ class ExchangeClient:
                 print(f"Ошибка запроса: {e}")
                 return None
 
+        return None
+
 
 # rate = ExchangeClient().get_exchange_rate("USD", "RUB")
 # print(f"Курс USD->RUB: {rate}")

@@ -1,0 +1,12 @@
+[run]
+source = src
+omit =
+    */lessons/*
+    */docs/*
+    */scripts/lesson_*.py
+    */tests/*
+
+[report]
+fail_under = 80
+precision = 2
+show_missing = True

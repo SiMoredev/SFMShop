@@ -8,7 +8,7 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import FastAPI, HTTPException
 
-# from src.database.connection import DB_CONFIG
+from src.database.connection import DB_CONFIG
 
 REVIEWS_URL = "https://api.reviews.sfmshop.ru/product"
 resources: dict = {}
@@ -93,5 +93,6 @@ async def fetch_multiple_urls_async(urls: list):
         return await asyncio.gather(*tasks)
 
 
-result = asyncio.run(fetch_data_async("http://127.0.0.1:8000/products/1212"))
-print(result)
+if __name__ == "__main__":
+    results = asyncio.run(fetch_multiple_urls_async(["http://127.0.0.1:8000/products/1212"]))
+    print(results[0])

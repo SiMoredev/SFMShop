@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import os
 import logging
+from typing import Any
 from dotenv import load_dotenv
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
@@ -62,7 +63,7 @@ class LogService:
 log_service = LogService()
 logger = logging.getLogger(__name__)
 
-client = MongoClient(
+client: MongoClient[dict[str, Any]] = MongoClient(
     host=os.getenv("MONGO_HOST", "localhost"),
     port=int(os.getenv("MONGO_PORT", 27017)),
     serverSelectionTimeoutMS=1000,  # ждать сервер не дольше 1 секунды

@@ -1,7 +1,7 @@
 # Файл src/models/metaclasses.py
 class ModelRegistryMeta(type):
     """Метакласс, который автоматически регистрирует классы моделей в реестре"""
-    _registry = {}
+    _registry: dict[str, type] = {}
 
     def __new__(cls, name, bases, attrs):
 
