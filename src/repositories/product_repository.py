@@ -2,7 +2,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.models import Product
-from src.schemas.product import ProductCreate
+from src.schemas.product import ProductUpdate
 
 
 class ProductRepository:
@@ -28,16 +28,25 @@ class ProductRepository:
             )
         return list(result.scalars().all())
 
-    async def create(self, product: ProductCreate) -> ProductCreate:
-        """Создать новый товар."""
+    async def create(self, product: Product) -> Product:
         self.session.add(product)
         await self.session.flush()
         return product
 
-    async def delete_product(self, product_id: int):
-        await self.session.execute(
-            delete(Product).where(Product.id == product_id)
+    async def delete(self, product_id: int) -> bool:
+        deleted_id = await self.session.scalar(
+            delete(Product).where(Product.id == product_id).returning(Product.id)
         )
+        return deleted_id is not None
+
+    async def update(self, product_id: int, new_product_data: ProductUpdate) -> Product | None:
+        product = await self.get_by_id(product_id, for_update=True)
+        if product is None:
+            raise ValueError(f"Товар {product_id} не найден")
+        product.name = new_product_data.name
+        product.price = new_product_data.price
+        product.stock = new_product_data.stock
+        return product
 
     async def update_stock(
         self,

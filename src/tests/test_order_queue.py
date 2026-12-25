@@ -1,4 +1,5 @@
 import json
+from typing import cast
 from unittest.mock import MagicMock, Mock
 
 import pika
@@ -19,9 +20,9 @@ def test_producer_publishes_three_tasks_over_one_connection(monkeypatch):
     assert producer.send_order_tasks(Order(id=42, user_id=1), event_id=17)
 
     connect.assert_called_once()
-    channel = connection.channel.return_value
-    channel.confirm_delivery.assert_called_once()
-    publications = [call.kwargs for call in channel.basic_publish.call_args_list]
+    channel = cast(Mock, connection.channel).return_value
+    cast(Mock, channel.confirm_delivery).assert_called_once()
+    publications = [call.kwargs for call in cast(Mock, channel.basic_publish).call_args_list]
     assert [json.loads(p["body"]) for p in publications] == [
         {"task": name, "order_id": 42, "user_id": 1, "event_id": 17}
         for name in ("send_email", "update_stock", "generate_report")
@@ -55,8 +56,8 @@ def test_consumer_acknowledges_saved_task(consumer, monkeypatch):
     )
 
     handler.assert_called_once_with("generate_report", 42)
-    channel.basic_ack.assert_called_once_with(delivery_tag=1)
-    channel.basic_publish.assert_not_called()
+    cast(Mock, channel.basic_ack).assert_called_once_with(delivery_tag=1)
+    cast(Mock, channel.basic_publish).assert_not_called()
 
 
 def test_consumer_sends_third_failed_attempt_to_error_queue(consumer, monkeypatch):
@@ -69,7 +70,7 @@ def test_consumer_sends_third_failed_attempt_to_error_queue(consumer, monkeypatc
         channel = Mock()
         consumer.process_message(channel, Basic.Deliver(delivery_tag=attempt), properties, body)
         assert [call[0] for call in channel.mock_calls] == ["basic_publish", "basic_ack"]
-        publication = channel.basic_publish.call_args.kwargs
+        publication = cast(Mock, channel.basic_publish).call_args_list[-1].kwargs
         assert publication["body"] == body
         assert publication["routing_key"] == (
             "order_processing" if attempt < 3 else "order_processing_errors"
@@ -81,22 +82,23 @@ def test_consumer_sends_third_failed_attempt_to_error_queue(consumer, monkeypatc
 
 def test_consumer_leaves_message_unacknowledged_if_retry_publication_fails(consumer):
     channel = Mock()
-    channel.basic_publish.side_effect = AMQPError("Ошибка подтверждения брокера")
+    basic_publish = cast(Mock, channel.basic_publish)
+    basic_publish.side_effect = AMQPError("Ошибка подтверждения брокера")
 
     with pytest.raises(AMQPError):
         consumer.process_message(
             channel, Basic.Deliver(delivery_tag=1), pika.BasicProperties(), b"invalid json"
         )
 
-    channel.basic_publish.assert_called_once()
-    channel.basic_ack.assert_not_called()
+    basic_publish.assert_called_once()
+    cast(Mock, channel.basic_ack).assert_not_called()
 
 
 def test_consumer_skips_email_when_result_already_exists(consumer, monkeypatch):
     session = MagicMock()
     session.__enter__.return_value = session
-    session.scalar.return_value = Order(id=42, user_id=1)
-    session.get.return_value = OrderTaskResult(order_id=42, task="send_email", result={})
+    cast(Mock, session.scalar).return_value = Order(id=42, user_id=1)
+    cast(Mock, session.get).return_value = OrderTaskResult(order_id=42, task="send_email", result={})
     send_email = Mock()
     save_log = Mock()
     monkeypatch.setattr(queue_consumer, "save_log", save_log)
@@ -110,6 +112,6 @@ def test_consumer_skips_email_when_result_already_exists(consumer, monkeypatch):
     )
 
     send_email.assert_not_called()
-    session.add.assert_not_called()
-    channel.basic_ack.assert_called_once_with(delivery_tag=1)
-    assert save_log.call_args.args[0]["event"] == "duplicate"
+    cast(Mock, session.add).assert_not_called()
+    cast(Mock, channel.basic_ack).assert_called_once_with(delivery_tag=1)
+    assert save_log.call_args_list[-1].args[0]["event"] == "duplicate"

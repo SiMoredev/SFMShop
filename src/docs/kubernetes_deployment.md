@@ -216,15 +216,11 @@ done
 
 Если ты менял сами YAML-манифесты, примени изменённые файлы командами из разделов 3–4. После обновления проверь API и обработку заказа по разделу 5.
 
-## Как включить CD из GitHub Actions
+## Локальный запуск и GitHub Actions
 
-Job `deploy` запускается после успешных тестов при push в `main`, когда переменная репозитория `DEPLOY_LOCAL` равна `true`. GitHub Actions собирает образ, запускает Job миграций, обновляет API и воркеры и проверяет HTTP через Service. Тот же сценарий можно выполнить вручную командой `bash scripts/deploy_local_k8s.sh`.
+Для подготовленного Docker Desktop есть ручной [скрипт развёртывания](../../scripts/deploy_local_k8s.sh). Он использует контекст `docker-desktop` и пространство имён `sfmshop`.
 
-1. На своём Mac настрой self-hosted runner для доверенного репозитория и добавь ему метку `sfmshop-local`. Для этого workflow runner должен видеть Docker Desktop и контекст `docker-desktop` из своей учётной записи.
-2. Выполни разделы 1–4 один раз, чтобы подготовить локальный кластер, зависимости и секреты.
-3. В GitHub открой **Settings → Secrets and variables → Actions → Variables** и создай переменную `DEPLOY_LOCAL` со значением `true`. Следующий push в `main` запустит CD, если runner и кластер включены.
-
-В [workflow](../../.github/workflows/ci-cd.yml) указаны условия запуска, а команды лежат в [deploy_local_k8s.sh](../../scripts/deploy_local_k8s.sh). HTML-отчёт тестов сохраняется в артефакте `coverage-html`.
+В [workflow](../../.github/workflows/ci-cd.yml) задача `deploy` запускается на `ubuntu-latest` после успешных проверок push в `main`. Ей нужны доступный с runner кластер и секрет `KUBE_CONFIG` в окружении `production`. Если секрет отсутствует, выполнение прерывается до публикации образа. Локальный кластер Mac автоматически не подключается. Условия для отдельного кластера описаны в [инструкции по развёртыванию](deployment.md).
 
 ## Где смотреть состояние и логи
 

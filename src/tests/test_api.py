@@ -2,7 +2,8 @@ import json
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from typing import cast
+from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +16,7 @@ from src.core.exceptions import (
     InsufficientStockError,
     NotUniqueEmailError,
 )
-from src.database.models import Order, OrderItems, User
+from src.database.models import Order, OrderItems, Product, User
 from src.dependencies import (
     get_cache_service,
     get_llm_client,
@@ -29,6 +30,7 @@ from src.dependencies import (
 from src.repositories.order_repository import OrderRepository
 from src.repositories.product_repository import ProductRepository
 from src.repositories.user_repository import UserRepository
+from src.schemas.product import ProductCreate, ProductUpdate
 from src.services.cache_service import CacheService
 from src.services.order_service import OrderService
 from src.services.payment_service import PaymentService
@@ -58,12 +60,12 @@ def user():
 
 @pytest.fixture
 def user_service(user):
-    service = Mock(spec=UserService)
-    service.user_repo = Mock(spec=UserRepository)
-    service.user_repo.get_by_id.return_value = user
-    service.create_user.return_value = user
-    service.authenticate.return_value = user
-    service.get_user_by_id.return_value = user
+    service = create_autospec(UserService, instance=True)
+    service.user_repo = create_autospec(UserRepository, instance=True)
+    cast(AsyncMock, service.user_repo.get_by_id).return_value = user
+    cast(AsyncMock, service.create_user).return_value = user
+    cast(AsyncMock, service.authenticate).return_value = user
+    cast(AsyncMock, service.get_user_by_id).return_value = user
     main.app.dependency_overrides[get_user_service] = lambda: service
     main.app.dependency_overrides[get_user_repository] = lambda: service.user_repo
     return service
@@ -71,8 +73,8 @@ def user_service(user):
 
 @pytest.fixture
 def cache():
-    cache = Mock(spec=CacheService)
-    cache.is_blacklisted.return_value = False
+    cache = create_autospec(CacheService, instance=True)
+    cast(AsyncMock, cache.is_blacklisted).return_value = False
     main.app.dependency_overrides[get_cache_service] = lambda: cache
     return cache
 
@@ -80,7 +82,7 @@ def cache():
 @pytest.fixture
 def auth_headers(client, user_service, cache):
     response = client.post(
-        "/api/v1/auth/login",
+        "/auth/login",
         json={"email": "anna@example.com", "password": "valid123"},
     )
     assert response.status_code == 200
@@ -89,7 +91,7 @@ def auth_headers(client, user_service, cache):
 
 @pytest.fixture
 def order_service():
-    service = Mock(spec=OrderService)
+    service = create_autospec(OrderService, instance=True)
     main.app.dependency_overrides[get_order_service] = lambda: service
     return service
 
@@ -102,54 +104,93 @@ def order():
     )
 
 
-@patch("src.api.main.save_log")
-@patch("src.api.main.add_product", return_value={"id": 7})
-def test_create_product(add_product, save_log, client):
-    response = client.post("/products", json={"name": "Bread", "price": 150, "stock": 10})
+@pytest.fixture
+def product_service(client):
+    service = create_autospec(ProductService, instance=True)
+    main.app.dependency_overrides[get_product_service] = lambda: service
+    return service
+
+
+@patch("src.api.routes.products.save_log")
+def test_create_product(save_log: Mock, client, product_service):
+    payload = {"name": "Bread", "price": "150.00", "stock": 10}
+    add_product = cast(AsyncMock, product_service.add_product)
+    add_product.return_value = Product(id=7, name="Bread", price=Decimal("150.00"), stock=10)
+
+    response = client.post("/products/", json=payload)
+
     assert response.status_code == 201
-    assert response.json() == {"id": 7}
-    add_product.assert_called_once_with("Bread", Decimal(150), 10)
+    assert response.json() == {"id": 7, **payload}
+    add_product.assert_awaited_once_with(ProductCreate(**payload))
     save_log.assert_called_once_with({
         "type": "event",
         "event": "product_created",
-        "product_id": {"id": 7},
+        "product_id": 7,
         "price": 150.0,
         "stock": 10,
     })
 
 
-def test_list_and_read_products(client):
-    service = Mock(spec=ProductService)
-    product = {"id": 2, "name": "Bread", "price": "150.00", "stock": 10}
-    service.get_products.return_value = [product]
-    service.get_product.side_effect = [product, None]
-    main.app.dependency_overrides[get_product_service] = lambda: service
+@patch("src.api.routes.products.save_log")
+def test_create_product_rejects_zero_price(save_log: Mock, client, product_service):
+    response = client.post("/products/", json={"name": "Bread", "price": 0, "stock": 10})
 
-    response = client.get("/api/v1/products/?skip=5&limit=2")
+    assert response.status_code == 422
+    cast(AsyncMock, product_service.add_product).assert_not_awaited()
+    save_log.assert_not_called()
+
+
+def test_list_and_read_products(client, product_service):
+    product = {"id": 2, "name": "Bread", "price": "150.00", "stock": 10}
+    get_products = cast(AsyncMock, product_service.get_products)
+    get_products.return_value = [product]
+    cast(AsyncMock, product_service.get_product).side_effect = [product, None]
+
+    response = client.get("/products/?skip=5&limit=2")
     assert response.status_code == 200
     assert response.json() == [product]
-    service.get_products.assert_awaited_once_with(5, 2)
-    assert client.get("/api/v1/products/2").json() == product
-    assert client.get("/api/v1/products/99").status_code == 404
+    get_products.assert_awaited_once_with(5, 2)
+    assert client.get("/products/2").json() == product
+    assert client.get("/products/99").status_code == 404
 
 
-def test_update_and_delete_product(client, monkeypatch):
-    monkeypatch.setattr(main, "get_product_by_id", Mock(side_effect=[{"id": 2}, None]))
-    update = Mock()
-    delete = Mock(side_effect=[True, False])
-    monkeypatch.setattr(main, "update_product", update)
-    monkeypatch.setattr(main, "delete_product", delete)
-    payload = {"name": "Bread", "price": 150, "stock": 10}
+def test_update_product(client, product_service):
+    payload = {"name": "Bread", "price": "150.00", "stock": 10}
+    cast(AsyncMock, product_service.get_product).return_value = {"id": 2}
 
-    assert client.put("/products/2", json=payload).status_code == 200
-    update.assert_called_once_with(2, "Bread", Decimal(150), 10)
-    assert client.put("/products/99", json=payload).status_code == 404
-    assert client.delete("/products/2").status_code == 200
-    assert client.delete("/products/2").status_code == 404
+    response = client.put("/products/2", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == 2
+    cast(AsyncMock, product_service.update_product).assert_awaited_once_with(
+        2, ProductUpdate(**payload)
+    )
+
+
+def test_update_missing_product(client, product_service):
+    cast(AsyncMock, product_service.get_product).return_value = None
+
+    response = client.put("/products/99", json={"name": "Bread", "price": 150, "stock": 10})
+
+    assert response.status_code == 404
+    cast(AsyncMock, product_service.update_product).assert_not_awaited()
+
+
+@pytest.mark.parametrize("deleted, expected_status", [(True, 204), (False, 404)])
+def test_delete_product(client, product_service, deleted, expected_status):
+    delete_product = cast(AsyncMock, product_service.delete_product)
+    delete_product.return_value = deleted
+
+    response = client.delete("/products/2")
+
+    assert response.status_code == expected_status
+    if deleted:
+        assert response.content == b""
+    delete_product.assert_awaited_once_with(2)
 
 
 @pytest.mark.parametrize(
-    "path, status_code", [("/api/v1/users/", 200), ("/api/v1/auth/register", 201)]
+    "path, status_code", [("/users/", 200), ("/auth/register", 201)]
 )
 def test_create_and_read_user(client, user_service, user, path, status_code):
     payload = {"name": user.name, "email": user.email, "password": "valid123"}
@@ -157,108 +198,122 @@ def test_create_and_read_user(client, user_service, user, path, status_code):
     response = client.post(path, json=payload)
     assert response.status_code == status_code
     assert response.json() == expected
-    assert client.get("/api/v1/users/1").json() == expected
-    user_service.create_user.assert_awaited_once_with(**payload)
+    assert client.get("/users/1").json() == expected
+    cast(AsyncMock, user_service.create_user).assert_awaited_once_with(**payload)
 
 
 def test_register_rejects_duplicate_email(client, user_service):
-    user_service.create_user.side_effect = NotUniqueEmailError("Email занят")
+    cast(AsyncMock, user_service.create_user).side_effect = NotUniqueEmailError("Email занят")
     response = client.post(
-        "/api/v1/auth/register",
+        "/auth/register",
         json={"name": "Anna", "email": "anna@example.com", "password": "valid123"},
     )
     assert response.status_code == 409
 
 
 def test_login_rejects_invalid_password(client, user_service):
-    user_service.authenticate.return_value = None
+    cast(AsyncMock, user_service.authenticate).return_value = None
     response = client.post(
-        "/api/v1/auth/login", json={"email": "anna@example.com", "password": "incorrect"}
+        "/auth/login", json={"email": "anna@example.com", "password": "incorrect"}
     )
     assert response.status_code == 401
 
 
 def test_me_checks_token_revocation(client, auth_headers, cache):
-    assert client.get("/api/v1/auth/me", headers=auth_headers).json()["id"] == 1
-    cache.is_blacklisted.return_value = True
-    assert client.get("/api/v1/auth/me", headers=auth_headers).status_code == 401
+    assert client.get("/auth/me", headers=auth_headers).json()["id"] == 1
+    cast(AsyncMock, cache.is_blacklisted).return_value = True
+    assert client.get("/auth/me", headers=auth_headers).status_code == 401
 
 
 def test_refresh_rotates_tokens_and_logout_uses_current_token(client, user_service):
     login = client.post(
-        "/api/v1/auth/login",
+        "/auth/login",
         json={"email": "anna@example.com", "password": "valid123"},
     )
     old_tokens = login.json()
     response = client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": old_tokens["refresh_token"]}
+        "/auth/refresh", json={"refresh_token": old_tokens["refresh_token"]}
     )
     assert response.status_code == 200
     token = response.json()["access_token"]
     assert token != old_tokens["access_token"]
 
-    response = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    response = client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 204
-    user_service.logout.assert_awaited_once()
-    assert user_service.logout.await_args.args[0]["sub"] == "1"
+    logout = cast(AsyncMock, user_service.logout)
+    logout.assert_awaited_once()
+    assert logout.await_args_list[-1].args[0]["sub"] == "1"
 
 
-@pytest.mark.parametrize("quantity_field", ["quantity", "stock"])
-def test_create_legacy_order(client, user_service, order_service, order, quantity_field):
-    order_service.create_order.return_value = order
-    response = client.post("/orders", json={"user_id": 1, "product_id": 2, quantity_field: 2})
+def test_create_order_requires_authentication(client, order_service):
+    response = client.post("/orders/", json={"product_id": 2, "quantity": 2})
+
+    assert response.status_code == 401
+    cast(AsyncMock, order_service.create_order).assert_not_awaited()
+
+
+def test_create_order_uses_authenticated_user(client, auth_headers, order_service, order):
+    create_order = cast(AsyncMock, order_service.create_order)
+    create_order.return_value = order
+
+    response = client.post(
+        "/orders/", headers=auth_headers, json={"user_id": 99, "product_id": 2, "quantity": 2}
+    )
+
     assert response.status_code == 201
-    assert response.json() == {
-        "id": 42, "user_id": 1, "product_id": 2, "quantity": 2, "message": "Заказ создан",
-    }
-    order_service.create_order.assert_awaited_once_with(user_id=1, product_id=2, quantity=2)
+    assert response.json()["user_id"] == 1
+    create_order.assert_awaited_once_with(user_id=1, product_id=2, quantity=2)
 
 
-@pytest.mark.parametrize("error, expected", [(ValueError("Товар не найден"), 404),
-                                            (InsufficientStockError("Нет остатка"), 409)])
-def test_create_order_maps_service_errors(client, user_service, order_service, error, expected):
-    order_service.create_order.side_effect = error
-    response = client.post("/orders", json={"user_id": 1, "product_id": 2, "quantity": 2})
+@pytest.mark.parametrize(
+    "error, expected",
+    [(ValueError("Товар не найден"), 404), (InsufficientStockError("Нет остатка"), 409)],
+)
+def test_create_order_maps_service_errors(client, auth_headers, order_service, error, expected):
+    cast(AsyncMock, order_service.create_order).side_effect = error
+    response = client.post("/orders/", headers=auth_headers, json={"product_id": 2, "quantity": 2})
     assert response.status_code == expected
     assert response.json()["detail"] == str(error)
 
 
-def test_create_order_rejects_invalid_quantity(client, user_service, order_service):
-    response = client.post("/orders", json={"user_id": 1, "product_id": 2, "quantity": 0})
+def test_create_order_rejects_invalid_quantity(client, auth_headers, order_service):
+    response = client.post("/orders/", headers=auth_headers, json={"product_id": 2, "quantity": 0})
     assert response.status_code == 422
-    order_service.create_order.assert_not_awaited()
+    cast(AsyncMock, order_service.create_order).assert_not_awaited()
 
 
 def test_create_and_read_authenticated_order(client, auth_headers, order_service, order):
-    order_service.create_order.return_value = order
-    order_service.get_order.return_value = order
+    cast(AsyncMock, order_service.create_order).return_value = order
+    get_order = cast(AsyncMock, order_service.get_order)
+    get_order.return_value = order
     response = client.post(
-        "/api/v1/orders/", headers=auth_headers, json={"product_id": 2, "quantity": 2}
+        "/orders/", headers=auth_headers, json={"product_id": 2, "quantity": 2}
     )
     assert response.status_code == 201
     assert response.json()["items"] == [{"product_id": 2, "quantity": 2, "price": "150.00"}]
-    assert client.get("/api/v1/orders/42", headers=auth_headers).json() == response.json()
-    order_service.get_order.assert_awaited_once_with(42, user_id=1)
+    assert client.get("/orders/42", headers=auth_headers).json() == response.json()
+    get_order.assert_awaited_once_with(42, user_id=1)
 
 
 @pytest.mark.parametrize("action, expected_status", [("process", "processing"), ("cancel", "cancelled")])
 def test_order_actions(client, auth_headers, order_service, order, action, expected_status):
-    handler = getattr(order_service, f"{action}_order")
+    handler = cast(AsyncMock, getattr(order_service, f"{action}_order"))
     order.status = expected_status
     handler.return_value = order
-    response = client.post(f"/api/v1/orders/42/{action}", headers=auth_headers)
+    response = client.post(f"/orders/42/{action}", headers=auth_headers)
     assert response.status_code == 200
     assert response.json()["status"] == expected_status
     handler.assert_awaited_once_with(42, user_id=1)
 
 
 def test_pay_order_maps_insufficient_funds(client, auth_headers):
-    service = Mock(spec=PaymentService)
-    service.pay_order.side_effect = InsufficientFundsError("Недостаточно средств")
+    service = create_autospec(PaymentService, instance=True)
+    pay_order = cast(AsyncMock, service.pay_order)
+    pay_order.side_effect = InsufficientFundsError("Недостаточно средств")
     main.app.dependency_overrides[get_payment_service] = lambda: service
-    response = client.post("/api/v1/orders/42/pay", headers=auth_headers)
+    response = client.post("/orders/42/pay", headers=auth_headers)
     assert response.status_code == 402
-    service.pay_order.assert_awaited_once_with(42, user_id=1)
+    pay_order.assert_awaited_once_with(42, user_id=1)
 
 
 
@@ -271,11 +326,12 @@ def llm_client():
 
 
 def test_support_returns_order_status_using_llm_response(client, auth_headers, llm_client, order):
-    order_repo = Mock(spec=OrderRepository)
-    order_repo.get_by_id.return_value = order
+    order_repo = create_autospec(OrderRepository, instance=True)
+    get_order = cast(AsyncMock, order_repo.get_by_id)
+    get_order.return_value = order
     main.app.dependency_overrides[get_order_repository] = lambda: order_repo
 
-    create_completion = llm_client.chat.completions.create
+    create_completion = cast(AsyncMock, llm_client.chat.completions.create)
     create_completion.return_value = SimpleNamespace(
         choices=[
             SimpleNamespace(
@@ -288,7 +344,7 @@ def test_support_returns_order_status_using_llm_response(client, auth_headers, l
 
     question = "Какой статус заказа 42?"
     response = client.post(
-        "/api/v1/support/", headers=auth_headers, json={"question": question}
+        "/support/", headers=auth_headers, json={"question": question}
     )
 
     assert response.status_code == 200
@@ -300,10 +356,10 @@ def test_support_returns_order_status_using_llm_response(client, auth_headers, l
         "output_tokens": 8,
     }
     create_completion.assert_awaited_once()
-    user_message = create_completion.await_args.kwargs["messages"][-1]
+    user_message = create_completion.await_args_list[-1].kwargs["messages"][-1]
     assert user_message["role"] == "user"
     assert json.loads(user_message["content"]) == {"question": question}
-    order_repo.get_by_id.assert_awaited_once_with(42)
+    get_order.assert_awaited_once_with(42)
 
 
 def test_get_user_returns_429_after_ten_requests(client, user_service, monkeypatch):
@@ -312,40 +368,43 @@ def test_get_user_returns_429_after_ten_requests(client, user_service, monkeypat
     monkeypatch.setattr(main.limiter, "_storage_dead", False)
 
     for _ in range(10):
-        response = client.get("/api/v1/users/1")
+        response = client.get("/users/1")
         assert response.status_code == 200
         assert response.headers["X-RateLimit-Limit"] == "10"
 
-    response = client.get("/api/v1/users/1")
+    response = client.get("/users/1")
     assert response.status_code == 429
     assert response.headers["X-RateLimit-Remaining"] == "0"
-    assert user_service.user_repo.get_by_id.await_count == 10
+    assert cast(AsyncMock, user_service.user_repo.get_by_id).await_count == 10
 
 
 @patch.object(ProductRepository, "get_list", return_value=[])
-def test_empty_catalog_is_cached(get_list, client, cache):
-    cache.get_products_page.return_value = None
-    response = client.get("/api/v1/products/?skip=4&limit=2")
+def test_empty_catalog_is_cached(get_list: AsyncMock, client, cache):
+    cast(AsyncMock, cache.get_products_page).return_value = None
+    response = client.get("/products/?skip=4&limit=2")
     assert response.status_code == 200
     assert response.json() == []
     get_list.assert_awaited_once_with(skip=4, limit=2)
-    cache.set_products.assert_awaited_once_with([], limit=2, offset=4)
+    cast(AsyncMock, cache.set_products).assert_awaited_once_with([], limit=2, offset=4)
 
 
 @patch.object(ProductRepository, "get_by_id", return_value=None)
 @patch.object(OrderRepository, "create")
-def test_missing_product_prevents_order_creation(create, get_by_id, client, user_service):
-    response = client.post("/orders", json={"user_id": 1, "product_id": 404, "quantity": 1})
+def test_missing_product_prevents_order_creation(
+    create: AsyncMock, get_by_id: AsyncMock, client, auth_headers
+):
+    response = client.post("/orders/", headers=auth_headers, json={"product_id": 404, "quantity": 1})
     assert response.status_code == 404
     get_by_id.assert_awaited_once_with(404, for_update=True)
     create.assert_not_awaited()
 
 
 def test_support_keeps_authenticated_owner(client, auth_headers, llm_client, order):
-    repo = Mock(spec=OrderRepository)
-    repo.get_by_id.return_value = order
+    repo = create_autospec(OrderRepository, instance=True)
+    get_by_id = cast(AsyncMock, repo.get_by_id)
+    get_by_id.return_value = order
     main.app.dependency_overrides[get_order_repository] = lambda: repo
-    create = llm_client.chat.completions.create
+    create = cast(AsyncMock, llm_client.chat.completions.create)
     plan = {"action": "order", "order_id": 42}
     create.side_effect = [
         SimpleNamespace(
@@ -356,12 +415,12 @@ def test_support_keeps_authenticated_owner(client, auth_headers, llm_client, ord
         )
         for data in ({**plan, "user_id": 99}, plan)
     ]
-    path = "/api/v1/support/"
+    path = "/support/"
     payload = {"question": "Статус заказа 42?"}
     rejected = client.post(path, headers=auth_headers, json=payload)
     assert rejected.status_code == 200
     assert rejected.json()["handoff"] is True
-    repo.get_by_id.assert_not_awaited()
+    get_by_id.assert_not_awaited()
     accepted = client.post(path, headers=auth_headers, json=payload)
     assert accepted.json()["answer"] == "Статус заказа: pending."
-    repo.get_by_id.assert_awaited_once_with(42)
+    get_by_id.assert_awaited_once_with(42)

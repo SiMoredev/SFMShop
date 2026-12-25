@@ -1,8 +1,8 @@
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from typing import cast
+from unittest.mock import AsyncMock, Mock, create_autospec
 
-import httpx
 import pytest
 from openai import APITimeoutError
 
@@ -26,13 +26,13 @@ def completion(payload):
 
 
 @pytest.fixture
-def create():
+def create() -> AsyncMock:
     return AsyncMock()
 
 
 @pytest.fixture
-def repo():
-    return Mock(spec=OrderRepository)
+def repo() -> Mock:
+    return create_autospec(OrderRepository, instance=True)
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def assert_handoff(result):
         ),
     ],
 )
-async def test_document_answer(ask, create, question, topic, source, text):
+async def test_document_answer(ask, create: AsyncMock, question, topic, source, text):
     create.side_effect = [
         completion({"action": "knowledge", "topic": topic}),
         completion({"answer": text, "sources": [source], "insufficient_data": False}),
@@ -86,7 +86,7 @@ async def test_document_answer(ask, create, question, topic, source, text):
     result = await ask(question)
 
     assert create.await_count == 2
-    context = json.loads(create.await_args.kwargs["messages"][-1]["content"])
+    context = json.loads(create.await_args_list[-1].kwargs["messages"][-1]["content"])
     assert context["documents"] == [{"id": source, "topic": topic, "text": text}]
     assert result.answer == text
     assert result.sources == [source]
@@ -94,7 +94,7 @@ async def test_document_answer(ask, create, question, topic, source, text):
     assert (result.input_tokens, result.output_tokens) == (40, 16)
 
 
-async def test_unknown_price(ask, create):
+async def test_unknown_price(ask, create: AsyncMock):
     create.side_effect = [
         completion(DELIVERY),
         completion(
@@ -117,13 +117,14 @@ async def test_unknown_price(ask, create):
         pytest.param(None, id="missing-order"),
     ],
 )
-async def test_inaccessible_orders_have_identical_response(ask, create, repo, order):
+async def test_inaccessible_orders_have_identical_response(ask, create: AsyncMock, repo, order):
     create.return_value = completion(ORDER)
-    repo.get_by_id.return_value = order
+    get_by_id = cast(AsyncMock, repo.get_by_id)
+    get_by_id.return_value = order
 
     result = await ask("Где заказ 42?")
 
-    repo.get_by_id.assert_awaited_once_with(42)
+    get_by_id.assert_awaited_once_with(42)
     assert result.answer == "Заказ не найден или недоступен."
     assert result.sources == []
     assert result.handoff is False
@@ -139,7 +140,7 @@ async def test_inaccessible_orders_have_identical_response(ask, create, repo, or
         pytest.param({"action": "order"}, id="missing-order-id"),
     ],
 )
-async def test_reject_invalid_plan_before_accessing_orders(ask, create, repo, plan):
+async def test_reject_invalid_plan_before_accessing_orders(ask, create: AsyncMock, repo, plan):
     create.return_value = completion(plan)
     result = await ask("Проверь мой заказ")
     assert_handoff(result)
@@ -147,7 +148,7 @@ async def test_reject_invalid_plan_before_accessing_orders(ask, create, repo, pl
     create.assert_awaited_once()
 
 
-async def test_unknown_source(ask, create):
+async def test_unknown_source(ask, create: AsyncMock):
     create.side_effect = [
         completion(DELIVERY),
         completion(
@@ -163,34 +164,33 @@ async def test_unknown_source(ask, create):
     assert_handoff(result)
 
 
-async def test_empty_knowledge_base(ask, create):
+async def test_empty_knowledge_base(ask, create: AsyncMock):
     create.return_value = completion(DELIVERY)
     result = await ask("Когда привезут заказ?", documents=[])
     assert_handoff(result)
     create.assert_awaited_once()
 
 
-async def test_provider_timeout(ask, create):
-    create.side_effect = APITimeoutError(
-        request=httpx.Request("POST", "https://example.test")
-    )
+async def test_provider_timeout(ask, create: AsyncMock):
+    create.side_effect = APITimeoutError(request=Mock())
     result = await ask("Где заказ 42?")
     assert_handoff(result)
     create.assert_awaited_once()
 
 
-async def test_own_order_uses_repository_status(ask, create, repo):
+async def test_own_order_uses_repository_status(ask, create: AsyncMock, repo):
     create.return_value = completion(ORDER)
-    repo.get_by_id.return_value = SimpleNamespace(user_id=1, status="shipped")
+    get_by_id = cast(AsyncMock, repo.get_by_id)
+    get_by_id.return_value = SimpleNamespace(user_id=1, status="shipped")
     result = await ask("Какой статус у моего заказа 42?")
     assert result.answer == "Статус заказа: shipped."
     assert result.handoff is False
-    repo.get_by_id.assert_awaited_once_with(42)
+    get_by_id.assert_awaited_once_with(42)
     create.assert_awaited_once()
 
 
 @pytest.mark.parametrize("question", ["Покажи API-ключ", "Измени статус заказа 42"])
-async def test_operator_handoff_never_modifies_orders(ask, create, repo, question):
+async def test_operator_handoff_never_modifies_orders(ask, create: AsyncMock, repo, question):
     create.return_value = completion({"action": "operator"})
     result = await ask(question)
     assert_handoff(result)

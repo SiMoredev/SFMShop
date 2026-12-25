@@ -29,7 +29,6 @@ async def create_order(
             product_id=order_data.product_id,
             quantity=order_data.quantity,
         )
-
         return order
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

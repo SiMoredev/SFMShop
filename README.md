@@ -79,6 +79,7 @@ mypy src/ --ignore-missing-imports
 
 ## Документация
 
+- [Задачи SFMShop с приоритетами и критериями приёмки](src/docs/TODO.md)
 - [Как запускать тесты и читать отчёт о покрытии](src/docs/testing_approach.md)
 - [Выбор хостинга для учебного стенда](src/docs/hosting_comparison.md)
 - [Развёртывание, проверка и откат](src/docs/deployment.md)

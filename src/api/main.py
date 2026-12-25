@@ -3,12 +3,11 @@ import logging
 import time
 import traceback
 from contextlib import asynccontextmanager
-from typing import Annotated
 
 import asyncpg
 import httpx
 import uvicorn
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,22 +16,10 @@ from slowapi.errors import RateLimitExceeded
 
 from src.api.limiter import limiter
 from src.api.models.metaclasses import ModelRegistryMeta
-from src.api.routes import auth, background, orders, products, support, users
+from src.api.routers import api_router
 from src.core.config import settings
-from src.core.exceptions import InsufficientStockError
-from src.database.queries_orm import (
-    add_product,
-    delete_product,
-    get_product_by_id,
-    update_product,
-)
-from src.dependencies import engine, get_order_service, get_user_repository
-from src.repositories.user_repository import UserRepository
-from src.schemas.order import LegacyOrderCreate
-from src.schemas.product import ProductCreate, ProductUpdate
-from src.services.cache_service import CacheService
+from src.dependencies import engine
 from src.services.log_service import init_logs_indexes, log_service, save_log
-from src.services.order_service import OrderService
 
 db_pool: asyncpg.Pool | None = None
 http_client: httpx.AsyncClient | None = None
@@ -67,14 +54,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, debug=settings.debug)
-app.include_router(users.router, prefix="/api/v1")
-app.include_router(orders.router, prefix="/api/v1")
-app.include_router(products.router, prefix="/api/v1")
-app.include_router(auth.router, prefix="/api/v1")
-app.include_router(support.router, prefix="/api/v1")
-app.include_router(background.router)
+app.include_router(api_router)
 
-cache_service = CacheService()
 
 app.add_middleware(
     CORSMiddleware,
@@ -90,6 +71,7 @@ app.add_exception_handler(
     RateLimitExceeded,
     _rate_limit_exceeded_handler, #type: ignore[arg-type]
     )
+
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -132,69 +114,6 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": "Внутренняя ошибка сервера"},
     )
-
-
-@app.post("/products", status_code=status.HTTP_201_CREATED)
-def add_product_endpoint(product: ProductCreate, background_tasks: BackgroundTasks):
-    new_product = add_product(product.name, product.price, product.stock)
-    log_service.info("Товар создан", product_id=new_product["id"])
-    background_tasks.add_task(save_log, {
-        "type": "event",
-        "event": "product_created",
-        "product_id": new_product,
-        "price": float(product.price),
-        "stock": product.stock
-    })
-    return new_product
-
-
-@app.put("/products/{product_id}")
-def update_product_endpoint(product_id: int, product_data: ProductUpdate):
-    if get_product_by_id(product_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Товар не найден"
-            )
-    update_product(product_id, product_data.name, product_data.price, product_data.stock)
-    return {"id": product_id, "message": "Товар обновлен"}
-
-
-@app.delete("/products/{product_id}")
-def delete_product_endpoint(product_id: int):
-    deleted = delete_product(product_id)
-    if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Товар не найден"
-            )
-    return {"message": "Товар удален"}
-
-@app.post("/orders", status_code=status.HTTP_201_CREATED)
-async def create_order_endpoint(
-    request: LegacyOrderCreate,
-    service: Annotated[OrderService, Depends(get_order_service)],
-    users: Annotated[UserRepository, Depends(get_user_repository)],
-):
-    if await users.get_by_id(request.user_id) is None:
-        raise HTTPException(status_code=404, detail="Пользователь не найден")
-    try:
-        order = await service.create_order(
-            user_id=request.user_id,
-            product_id=request.product_id,
-            quantity=request.quantity,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except InsufficientStockError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-    return {
-        "id": order.id,
-        "user_id": order.user_id,
-        "product_id": request.product_id,
-        "quantity": request.quantity,
-        "message": "Заказ создан",
-    }
 
 
 if __name__ == "__main__":

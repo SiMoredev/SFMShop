@@ -5,17 +5,17 @@ Revises: fdfc8ac69b0a
 Create Date: 2026-10-27 18:23:00.454462
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = '485e810d321f'
-down_revision: Union[str, Sequence[str], None] = 'fdfc8ac69b0a'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = 'fdfc8ac69b0a'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

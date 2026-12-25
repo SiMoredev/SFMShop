@@ -5,7 +5,7 @@ Revises: 8a4f342edc2f
 Create Date: 2026-11-24 14:31:15.834178
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import bcrypt
 import sqlalchemy as sa
@@ -15,9 +15,9 @@ from src.core.config import settings
 
 # revision identifiers, used by Alembic.
 revision: str = '98ece53b506d'
-down_revision: Union[str, Sequence[str], None] = '8a4f342edc2f'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = '8a4f342edc2f'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

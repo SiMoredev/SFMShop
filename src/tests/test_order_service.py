@@ -1,5 +1,5 @@
 from decimal import Decimal
-from unittest.mock import Mock
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -12,9 +12,9 @@ from src.services.order_service import OrderService
 @pytest.fixture
 def order_service() -> OrderService:
     return OrderService(
-        order_repo=Mock(spec=OrderRepository),
-        product_repo=Mock(spec=ProductRepository),
-        outbox_repo=Mock(spec=OutboxRepository),
+        order_repo=create_autospec(OrderRepository, instance=True),
+        product_repo=create_autospec(ProductRepository, instance=True),
+        outbox_repo=create_autospec(OutboxRepository, instance=True),
     )
 
 

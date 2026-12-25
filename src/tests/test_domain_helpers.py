@@ -1,6 +1,6 @@
 from decimal import Decimal
 from typing import cast
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
@@ -55,7 +55,7 @@ def test_products_prices_discounts_and_comparison():
 
 
 def test_order_basket_and_factory():
-    user = Mock(spec=User, name="customer")
+    user = create_autospec(User, instance=True, name="customer")
     user.name = "Anna"
     bread = Product("Bread", Decimal(30), 2)
     toast = Product("Toast", Decimal(35), 1)
@@ -70,7 +70,7 @@ def test_order_basket_and_factory():
     assert len(order + Order(user, toast)) == 3
     assert min(Order(user, order_id=9), order) is order
     with pytest.raises(ValueError, match="совпадать"):
-        _ = order + Order(Mock(spec=User), toast)
+        _ = order + Order(create_autospec(User, instance=True), toast)
 
 
 @pytest.mark.parametrize("user, products, error", [

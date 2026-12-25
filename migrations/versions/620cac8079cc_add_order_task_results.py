@@ -3,10 +3,9 @@
 Revision ID: 620cac8079cc
 Revises: d683522857cd
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
-
 
 revision = "620cac8079cc"
 down_revision = "d683522857cd"

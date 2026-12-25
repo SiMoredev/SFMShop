@@ -1,5 +1,6 @@
 from decimal import Decimal
-from unittest.mock import MagicMock
+from typing import cast
+from unittest.mock import MagicMock, Mock
 
 import psycopg2
 import pytest
@@ -16,7 +17,7 @@ from src.database.models import Base, User
 @pytest.fixture
 def sql_cursor():
     conn = MagicMock()
-    cursor = conn.cursor.return_value
+    cursor = cast(Mock, conn.cursor).return_value
     cursor.__enter__.return_value = cursor
     conn.__enter__.return_value = conn
     return conn, cursor
@@ -27,18 +28,18 @@ def test_connections_commit_rollback_and_close(monkeypatch, sql_cursor, capsys):
     connect = MagicMock(return_value=conn)
     monkeypatch.setattr(db.psycopg2, "connect", connect)
     assert db.connect_to_db(50) is conn
-    assert cursor.execute.call_count == 5
+    assert cast(Mock, cursor.execute).call_count == 5
     with db.get_connection(read_only=True) as actual:
         assert actual is conn
         connect.assert_called_with(**db.REPLICA_DB)
     with pytest.raises(RuntimeError), db.get_connection():
         raise RuntimeError("abort")
-    conn.rollback.assert_called_once()
-    cursor.fetchone.return_value = ("PostgreSQL test",)
+    cast(Mock, conn.rollback).assert_called_once()
+    cast(Mock, cursor.fetchone).return_value = ("PostgreSQL test",)
     db.test_connection()
     assert "PostgreSQL test" in capsys.readouterr().out
-    assert conn.commit.call_count == 2
-    assert conn.close.call_count == 3
+    assert cast(Mock, conn.commit).call_count == 2
+    assert cast(Mock, conn.close).call_count == 3
 
 
 def test_raw_user_and_product_writes(sql_cursor):
@@ -47,15 +48,15 @@ def test_raw_user_and_product_writes(sql_cursor):
         db.create_user(conn, "Anna", "invalid")
     created = db.create_user(conn, "Anna", "anna@example.com")
     assert created is not None and "Anna" in created
-    cursor.fetchone.return_value = (7,)
+    cast(Mock, cursor.fetchone).return_value = (7,)
     assert db.add_product(conn, "Bread", Decimal(10), 2) == {"id": 7}
     assert db.create_order(conn, 1, Decimal(10)) == cursor.rowcount
     assert "7" in db.update_product_db(conn, 7, "Bread", Decimal(11), 2)
     assert db.delete_product_db(conn, 7) == cursor.rowcount
-    cursor.execute.side_effect = psycopg2.errors.UniqueViolation
+    cast(Mock, cursor.execute).side_effect = psycopg2.errors.UniqueViolation
     assert db.create_user(conn, "Anna", "anna@example.com") is None
     assert db.add_product(conn, "Bread", Decimal(10), 2) is None
-    assert conn.rollback.call_count == 2
+    assert cast(Mock, conn.rollback).call_count == 2
 
 
 @pytest.mark.parametrize("function, args, accessor", [
@@ -73,19 +74,20 @@ def test_raw_user_and_product_writes(sql_cursor):
 def test_query_returns_cursor_rows(sql_cursor, function, args, accessor):
     conn, cursor = sql_cursor
     rows = (("row", 1),)
-    getattr(cursor, accessor).return_value = rows
+    cast(Mock, getattr(cursor, accessor)).return_value = rows
     assert function(conn, *args) == rows
-    cursor.execute.assert_called_once()
+    execute = cast(Mock, cursor.execute)
+    execute.assert_called_once()
     if args:
-        assert cursor.execute.call_args.args[1] == args
+        assert execute.call_args_list[-1].args[1] == args
 
 
 def test_order_transaction_and_insufficient_balance(sql_cursor):
     conn, cursor = sql_cursor
-    cursor.fetchone.side_effect = [{"balance": 100}, {"id": 9}, {"balance": 1}]
+    cast(Mock, cursor.fetchone).side_effect = [{"balance": 100}, {"id": 9}, {"balance": 1}]
     assert queries.create_order(conn, 1, 2, 1, 10) == 9
-    conn.commit.assert_called_once()
-    assert cursor.execute.call_args.args[1] == (1, 2)
+    cast(Mock, conn.commit).assert_called_once()
+    assert cast(Mock, cursor.execute).call_args_list[-1].args[1] == (1, 2)
     with pytest.raises(ValueError, match="Недостаточно"):
         queries.create_order(conn, 1, 2, 1, 10)
     assert conn.rollback.called
@@ -94,7 +96,7 @@ def test_order_transaction_and_insufficient_balance(sql_cursor):
 def test_financial_queries_and_rollback(monkeypatch, sql_cursor):
     conn, cursor = sql_cursor
     monkeypatch.setattr(queries, "connect_to_db", lambda: conn)
-    cursor.fetchone.side_effect = [(100,), (30,), (2,), (100,), None]
+    cast(Mock, cursor.fetchone).side_effect = [(100,), (30,), (2,), (100,), None]
     cursor.rowcount = 1
     assert queries.read_user_balance(1) == 100
     assert queries.calculate_total_revenue("2024-01-01", "2024-01-02") == {
@@ -103,10 +105,10 @@ def test_financial_queries_and_rollback(monkeypatch, sql_cursor):
     assert queries.critical_financial_operation(10, 1, 2)
     with pytest.raises(ValueError, match="не найден"):
         queries.critical_financial_operation(10, 1, 2)
-    cursor.execute.side_effect = psycopg2.OperationalError
+    cast(Mock, cursor.execute).side_effect = psycopg2.OperationalError
     with pytest.raises(psycopg2.OperationalError):
         queries.calculate_total_revenue("2024-01-01", "2024-01-02")
-    assert conn.rollback.call_count == 2
+    assert cast(Mock, conn.rollback).call_count == 2
 
 
 def test_index_is_removed_even_when_operation_fails(sql_cursor, monkeypatch):
@@ -114,13 +116,14 @@ def test_index_is_removed_even_when_operation_fails(sql_cursor, monkeypatch):
     monkeypatch.setattr(queries, "connect_to_db", lambda: conn)
     with pytest.raises(ValueError), queries.price_index(conn):
         raise ValueError("abort")
-    assert "DROP INDEX" in cursor.execute.call_args.args[0]
+    assert "DROP INDEX" in cast(Mock, cursor.execute).call_args_list[-1].args[0]
     queries.create_indexes(conn)
-    cursor.fetchall.side_effect = [[{"QUERY PLAN": "test"}], [{"id": 3}]] * 2
+    fetchall = cast(Mock, cursor.fetchall)
+    fetchall.side_effect = [[{"QUERY PLAN": "test"}], [{"id": 3}]] * 2
     assert queries.get_user_orders(1) == [{"id": 3}]
     assert queries.get_user_orders_optimized(conn, 1) == [{"id": 3}]
-    cursor.fetchall.side_effect = None
-    cursor.fetchall.return_value = [("Bread", 10)]
+    fetchall.side_effect = None
+    fetchall.return_value = [("Bread", 10)]
     assert queries.find_products_by_price(cursor, 10) == [("Bread", 10)]
     assert queries.measure(lambda: None, repeats=2) >= 0
     queries.measure_index_performance(10, repeats=1)
@@ -189,7 +192,7 @@ def test_orm_order_rejects_invalid_input(orm_session, user_id, product_id, quant
 
 def test_orm_write_failures_rollback(monkeypatch):
     session = MagicMock()
-    session.commit.side_effect = RuntimeError("write failed")
+    cast(Mock, session.commit).side_effect = RuntimeError("write failed")
     monkeypatch.setattr(orm, "get_session", lambda: session)
     email = TypeAdapter(EmailStr).validate_python("anna@example.com")
     with pytest.raises(RuntimeError, match="write failed"):
@@ -198,4 +201,4 @@ def test_orm_write_failures_rollback(monkeypatch):
         orm.add_product("Bread", Decimal(10))
     with pytest.raises(RuntimeError, match="write failed"):
         orm.update_product(1, "Bread", Decimal(10), 2)
-    assert session.rollback.call_count == session.close.call_count == 3
+    assert cast(Mock, session.rollback).call_count == cast(Mock, session.close).call_count == 3

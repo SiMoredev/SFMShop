@@ -1,34 +1,32 @@
 # Файл scripts/lesson_60a_fake_repositories.py
 import asyncio
 import sys
+from decimal import Decimal
 from pathlib import Path
-from unittest.mock import Mock
+from typing import cast
+from unittest.mock import AsyncMock, create_autospec
 
 # Корень проекта в sys.path, чтобы импорт src.* работал при запуске файла напрямую
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
 class SimpleProduct:
     """Простая модель товара для тестирования."""
 
-    def __init__(self, id, price, quantity):
+    def __init__(self, id, price, stock):
         self.id = id
         self.price = price
-        self.quantity = quantity
+        self.stock = stock
+
 
 class FakeProductRepository:
     """Заглушка: возвращает заранее заданный товар."""
 
     def __init__(self, product):
         self.product = product
-        self.stock_updates = []
 
-    async def get_by_id(self, product_id):
+    async def get_by_id(self, product_id, for_update=False):
         return self.product
-
-    async def update_stock(self, product_id, delta):
-        self.stock_updates.append((product_id, delta))
-        self.product.quantity += delta
 
 
 class FakeOrderRepository:
@@ -43,53 +41,50 @@ class FakeOrderRepository:
         return order
 
 
+def make_service(product):
+    from src.repositories.order_repository import OrderRepository
+    from src.repositories.outbox_repository import OutboxRepository
+    from src.repositories.product_repository import ProductRepository
+    from src.services.order_service import OrderService
+
+    orders = create_autospec(OrderRepository, instance=True)
+    products = create_autospec(ProductRepository, instance=True)
+    outbox = create_autospec(OutboxRepository, instance=True)
+    cast(AsyncMock, orders.create).side_effect = FakeOrderRepository().create
+    cast(AsyncMock, products.get_by_id).side_effect = FakeProductRepository(product).get_by_id
+    return OrderService(order_repo=orders, product_repo=products, outbox_repo=outbox)
+
+
 async def test_order_with_discount():
     """Проверяем скидку 10% при заказе от 10 штук."""
-    product = SimpleProduct(id=1, price=1000.0, quantity=50)
-    product_repo = FakeProductRepository(product)
-    order_repo = FakeOrderRepository()
+    product = SimpleProduct(id=1, price=Decimal(1000), stock=50)
+    service = make_service(product)
 
-    from src.services.order_service import OrderService
-    service = OrderService(
-        order_repo=Mock(spec=order_repo),
-        product_repo=Mock(spec=product_repo),
-    )
+    order = await service.create_order(user_id=1, product_id=1, quantity=10)
 
-    order = await service.create_order(
-        user_id=1,
-        product_id=1,
-        quantity=10,
-    )
-
-    # 1000 * 10 * 0.9 = 9000
-    assert order.total == 9000.0, f"Ожидали 9000, получили {order.total}"
-    # Остатки списаны
-    assert product_repo.stock_updates == [(1, -10)]
-    print("Все проверки пройдены.")
+    assert order.total == Decimal(9000)
+    assert product.stock == 40
+    cast(AsyncMock, service.outbox_repo.create).assert_awaited_once()
 
 
 async def test_insufficient_stock():
-    """Проверяем ошибку при недостатке товара."""
-    product = SimpleProduct(id=1, price=1000.0, quantity=3)
-    product_repo = FakeProductRepository(product)
-    order_repo = FakeOrderRepository()
+    """При нехватке товара не создаём заказ и событие."""
+    from src.core.exceptions import InsufficientStockError
 
-    from src.services.order_service import InsufficientStockError, OrderService
-    service = OrderService(
-        order_repo=Mock(spec=order_repo),
-        product_repo=Mock(spec=product_repo),
-    )
+    product = SimpleProduct(id=1, price=Decimal(1000), stock=3)
+    service = make_service(product)
 
     try:
-        await service.create_order(
-            user_id=1,
-            product_id=1,
-            quantity=10,
-        )
-    except InsufficientStockError as e:
-        print(f"Ожидаемая ошибка: {e}")
+        await service.create_order(user_id=1, product_id=1, quantity=10)
+    except InsufficientStockError:
+        assert product.stock == 3
+        cast(AsyncMock, service.order_repo.create).assert_not_awaited()
+        cast(AsyncMock, service.outbox_repo.create).assert_not_awaited()
+    else:
+        raise AssertionError("Ожидалась ошибка InsufficientStockError")
 
 
 if __name__ == "__main__":
     asyncio.run(test_order_with_discount())
     asyncio.run(test_insufficient_stock())
+    print("Обе проверки пройдены.")
